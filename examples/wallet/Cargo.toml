@@ -1,0 +1,19 @@
+[package]
+name = "wallet"
+description = "The wallet example: accounts, transfers and a ledger behind bearer auth, over HTTP and gRPC, with an audit consumer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http.workspace = true
+kakarot.workspace = true
+kakarot-data.workspace = true
+kakarot-otel.workspace = true
+
+[lints]
+workspace = true
