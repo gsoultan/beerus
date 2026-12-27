@@ -5,12 +5,12 @@ syntax = "proto3";
 package wallet;
 
 service WalletService {
-  rpc OpenAccount(OpenAccount) returns (Account);
-  rpc GetAccount(GetAccount) returns (Account);
-  rpc Deposit(Deposit) returns (Account);
-  rpc Transfer(Transfer) returns (TransferDone);
-  rpc ListEntries(ListEntries) returns (EntryPage);
-  rpc ImportDeposits(stream Deposit) returns (ImportResult);
+  rpc OpenAccount(.wallet.OpenAccount) returns (.wallet.Account);
+  rpc GetAccount(.wallet.GetAccount) returns (.wallet.Account);
+  rpc Deposit(.wallet.Deposit) returns (.wallet.Account);
+  rpc Transfer(.wallet.Transfer) returns (.wallet.TransferDone);
+  rpc ListEntries(.wallet.ListEntries) returns (.wallet.EntryPage);
+  rpc ImportDeposits(stream .wallet.Deposit) returns (.wallet.ImportResult);
 }
 
 message Account {
