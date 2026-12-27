@@ -163,7 +163,6 @@ pub fn headers(ctx: &Ctx) -> BTreeMap<String, String> {
 /// let _resp = req.send().await;
 /// # }
 /// ```
-#[must_use]
 pub fn inject(ctx: &Ctx, req: kinetio_http::client::RequestBuilder) -> kinetio_http::client::RequestBuilder {
     headers(ctx).iter().fold(req, |req, (k, v)| req.header(k, v))
 }

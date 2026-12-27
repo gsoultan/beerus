@@ -26,14 +26,14 @@ The core depends on kinetio and kinetio-http only. Anything that talks to a data
 
 | Crate | Contents | Go package |
 |---|---|---|
-| `kakarot` | `Ctx`, `Error` and codes, `Endpoint`, streams, `Middleware`, `App`, `Job`, `Page`; `middleware`, `auth`, `queue`, `httpx`, `grpcx`, `wsx`, `testkit`, `log` | core, `transport/*`, `kakarottest` |
+| `kakarot` | `Ctx`, `Error` and codes, `Endpoint`, streams, `Middleware`, `App`, `Job`, `Page`; `middleware`, `auth`, `queue`, `httpx`, `grpcx`, `wsx`, `testkit`, `log`; `net` (TCP or TLS, feature `tls`) | core, `transport/*`, `kakarottest` |
 | `kakarot-macros` | `#[service]`, `#[derive(HttpRequest)]`, `#[derive(Schema)]` (re-exported by `kakarot`) | `cmd/kakarot gen` |
-| `kakarot-postgres` | a PostgreSQL client: extended protocol, SCRAM-SHA-256, MD5, pool | (storm's driver) |
+| `kakarot-postgres` | a PostgreSQL client: extended protocol, SCRAM-SHA-256, MD5, `sslmode` (feature `tls`), pool | (storm's driver) |
 | `kakarot-data` | `TxManager`, error mapping, transactional `outbox`, `idempotency` store | `data` |
-| `kakarot-nats` | NATS JetStream broker, with its own NATS client | `natsx` |
-| `kakarot-kafka` | Kafka broker: its own client, consumer groups, range assignor, dead letters | `kafkax` |
-| `kakarot-sqs` | Amazon SQS broker over the JSON protocol, SigV4 signing; `tls` feature for AWS | `sqsx` |
-| `kakarot-otel` | OpenTelemetry spans, metrics and W3C trace propagation | `otelx` |
+| `kakarot-nats` | NATS JetStream broker, with its own NATS client; TLS, nkeys and `.creds` files | `natsx` |
+| `kakarot-kafka` | Kafka broker: its own client, consumer groups, range assignor, dead letters; TLS, SASL PLAIN and SCRAM; gzip, snappy and lz4 batches | `kafkax` |
+| `kakarot-sqs` | Amazon SQS broker over the JSON protocol, SigV4 signing or your own `Api`; `tls` feature for AWS | `sqsx` |
+| `kakarot-otel` | OpenTelemetry spans, metrics, W3C trace propagation in and out | `otelx` |
 | `kakarot-cli` | the `kakarot` command: `new`, `check`, `proto` | `cmd/kakarot` |
 | `examples/orders` | a complete service on every layer | |
 | `examples/wallet` | money transfers: bearer auth, idempotent transfers per caller, ledger, custom 422 code, gRPC | |
@@ -110,7 +110,8 @@ The macro also writes `{Name}Endpoints::grpc_client(client)`, which gives typed 
 | Pagination | `PageRequest::size(default, max)`, `next_page`, `encode_cursor`/`decode_cursor` (keyset) |
 | Events | `outbox::add` inside the transaction, `outbox::Relay` as a server, `queue::Consumer` on any broker |
 | Scheduled work | `Job::new(name, every, async |ctx| ...)`; runs never overlap |
-| Tracing | `kakarot_otel::middleware()`, `kakarot_otel::http()`, `outbox::carry(kakarot_otel::headers)` |
+| Tracing | `kakarot_otel::middleware()`, `kakarot_otel::http()`, `outbox::carry(kakarot_otel::headers)`, `kakarot_otel::inject` for outgoing HTTP |
+| TLS and broker auth | `sslmode=verify-full`, `nats::Broker::{tls, nkey, credentials}`, `kafka::Broker::{tls, sasl}`; see [docs/connections.md](docs/connections.md) |
 | Tests | `testkit::{TestServer, Tx, Serving, Clock, eventually}`, `log::Memory` |
 
 ## Testing
@@ -124,7 +125,11 @@ $ DATABASE_URL=postgres://postgres@localhost/kakarot \
   cargo test --workspace                                         # and against real servers
 ```
 
-Live tests skip themselves unless their variable is set. `PG_SCRAM_URL`, `PG_MD5_URL` and `PG_CLEAR_URL` test each PostgreSQL authentication method. The checkout example runs its saga in process, on NATS (`NATS_URL`) or on Kafka (`KAFKA_BROKERS`). The live tests drop and recreate their tables, so give them a database of their own.
+Live tests skip themselves unless their variable is set. `PG_SCRAM_URL`, `PG_MD5_URL` and `PG_CLEAR_URL` test each PostgreSQL authentication method. `PG_TLS_URL`, `NATS_TLS_URL` and `KAFKA_SECURE` test TLS and broker authentication with the `tls` feature ([docs/connections.md](docs/connections.md)), and `KAFKA_COMPRESSED` names topics another client wrote compressed batches to. The checkout example runs its saga in process, on NATS (`NATS_URL`) or on Kafka (`KAFKA_BROKERS`). The live tests drop and recreate their tables, so give them a database of their own.
+
+## Guides
+
+[Tutorial](docs/tutorial.md) · [Protobuf clients](docs/protobuf.md) · [Events](docs/events.md) · [Connections](docs/connections.md)
 
 ## Differences from the Go version
 
@@ -132,3 +137,6 @@ Live tests skip themselves unless their variable is set. `PG_SCRAM_URL`, `PG_MD5
 - The PostgreSQL, NATS, Kafka and SQS clients are implemented here on kinetio, because the usual Rust clients depend on tokio.
 - `Ctx` carries cancellation, deadlines and values (the principal, the transaction, the trace context) explicitly; nothing is thread-local.
 - Repositories write SQL with bound parameters instead of storm's generated store.
+- `kakarot proto` writes the `.proto` text; there is no runtime `Service.Proto()` or `Descriptor()`.
+- Kafka produces uncompressed or gzip batches (Go's franz-go defaults to snappy), and reads gzip, snappy and lz4 but not zstd. SASL is PLAIN and SCRAM; OAUTHBEARER and Kerberos are not supported.
+- Every gRPC message field carries its number (`#[proto(N)]`); Go numbers fields by position unless tagged.

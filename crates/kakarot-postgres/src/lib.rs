@@ -1,6 +1,6 @@
 //! A PostgreSQL client on kinetio, for kakarot.
 //!
-//! It speaks protocol v3 over plain TCP, authenticates with SCRAM-SHA-256,
+//! It speaks protocol v3 over TCP or TLS (`sslmode`, with the `tls` feature), authenticates with SCRAM-SHA-256,
 //! MD5 or a cleartext password, and runs statements with the extended
 //! protocol: values are bound as parameters, never interpolated. Values
 //! travel in text format, so a parameter whose type the server cannot

@@ -19,6 +19,10 @@
 //! with an id is deduplicated by JetStream, so a relay that publishes one
 //! event twice delivers it once.
 //!
+//! `tls://` URLs and [`Broker::tls`] encrypt the connection (feature
+//! `tls`); [`Broker::nkey`] and [`Broker::credentials`] authenticate with
+//! an nkey or a `.creds` file (feature `nkeys`).
+//!
 //! A broker belongs to one core, like its connection: build one per core.
 
 use std::cell::{Cell, RefCell};
