@@ -106,6 +106,7 @@ The macro also writes `{Name}Endpoints::grpc_client(client)`, which gives typed 
 |---|---|
 | Middleware | `middleware::{recover, logging, timeout, default, load_shed, retry, circuit_breaker, rate_limit, idempotent, idempotent_for}` |
 | Auth | `auth::bearer` (HTTP layer), `grpcx::bearer` (interceptor), `auth::require`/`authenticated`, `auth::from::<User>(&ctx)` |
+| Response headers from a unary gRPC or Connect endpoint, such as `set-cookie` | `grpcx::add_header(&ctx, name, value)` |
 | Custom error codes | `Code::new("insufficient_funds")`, then `httpx::register_status` and `grpcx::register_code` |
 | Pagination | `PageRequest::size(default, max)`, `next_page`, `encode_cursor`/`decode_cursor` (keyset) |
 | Events | `outbox::add` inside the transaction, `outbox::Relay` as a server, `queue::Consumer` on any broker |

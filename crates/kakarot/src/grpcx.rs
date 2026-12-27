@@ -337,7 +337,16 @@ impl<N: Named + 'static> Service<N> {
             name,
             method(move |ctx, call| {
                 let e = e.clone();
-                Box::pin(call.unary(async move |req: Req| e.call(ctx, req).await.map_err(|err| status(&err))))
+                let meta = call.context();
+                let headers = ResponseHeaders::default();
+                let ctx = ctx.with_value(headers.clone());
+                Box::pin(call.unary(async move |req: Req| {
+                    let reply = e.call(ctx, req).await;
+                    for (name, value) in headers.take() {
+                        meta.add_header(name, value)?;
+                    }
+                    reply.map_err(|err| status(&err))
+                }))
             }),
         );
     }
@@ -535,6 +544,34 @@ impl<N: Named + 'static> GrpcService for Service<N> {
         };
         let ctx = self.context(&call.request()).await.map_err(|e| status(&e))?;
         m(ctx, call).await
+    }
+}
+
+/// A [`Ctx`] value of a unary call: the response headers its endpoint
+/// adds with [`add_header`].
+#[derive(Clone, Default)]
+struct ResponseHeaders(Rc<RefCell<Vec<(String, String)>>>);
+
+impl ResponseHeaders {
+    fn take(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+}
+
+/// Add a header to the response of the unary call `ctx` belongs to, such
+/// as a `set-cookie` over Connect or gRPC-Web. Over gRPC it is response
+/// metadata. A name may come more than once. The headers go out whether
+/// the endpoint succeeds or fails; names the protocols keep for
+/// themselves (`grpc-…`, `connect-…`, `content-type`) fail the call.
+///
+/// Returns false, and adds nothing, when `ctx` is not a unary call's.
+pub fn add_header(ctx: &Ctx, name: &str, value: &str) -> bool {
+    match ctx.value::<ResponseHeaders>() {
+        Some(h) => {
+            h.0.borrow_mut().push((name.to_ascii_lowercase(), value.to_owned()));
+            true
+        }
+        None => false,
     }
 }
 
@@ -786,6 +823,17 @@ mod tests {
                 Ok(Num { n: x.n * 2 + if who == "admin" { 1000 } else { 0 } })
             }),
         );
+        svc.unary(
+            "Greet",
+            Endpoint::new(async |ctx: Ctx, x: Num| {
+                assert!(add_header(&ctx, "Set-Cookie", "a=1; Path=/"));
+                assert!(add_header(&ctx, "set-cookie", "b=2; Path=/"));
+                if x.n < 0 {
+                    return Err(Error::invalid("negative", [("n", "must be positive")]));
+                }
+                Ok(x)
+            }),
+        );
         svc.server_stream("Count", ServerStream::new(|_ctx, x: Num| Messages::iter((0..x.n).map(|n| Num { n }))));
         svc.client_stream("Sum", ClientStream::new(async |_ctx: Ctx, input: Messages<Num>| Ok(Num { n: input.collect().await?.iter().map(|m| m.n).sum() })));
         svc.bidi(
@@ -832,6 +880,29 @@ mod tests {
 
             let echoed = c.duplex::<Num, Num>(&ctx, "Echo", Messages::iter((0..3).map(|n| Num { n }))).await.unwrap().collect().await.unwrap();
             assert_eq!(echoed.iter().map(|m| m.n).collect::<Vec<_>>(), [1, 2, 3]);
+
+            srv.shutdown(Ctx::background().with_timeout(Duration::from_secs(5))).await.unwrap();
+            task.await.unwrap().unwrap();
+        });
+    }
+
+    #[test]
+    fn unary_endpoints_add_response_headers() {
+        kinetio::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let srv = Rc::new(Server::on(listener, grpc::Routes::new().add_service(service())));
+            let url = format!("http://{}/test.Calc/Greet", srv.local_addr());
+            let s = srv.clone();
+            let task = kinetio::spawn(async move { s.serve(Ctx::background()).await });
+
+            let c = kinetio_http::client::Client::new();
+            for (body, status) in [("{\"n\":1}", 200), ("{\"n\":-1}", 400)] {
+                let r = c.post(&url).header("content-type", "application/json").body(body).send().await.unwrap();
+                assert_eq!(r.status().as_u16(), status);
+                let cookies: Vec<&str> = r.headers().iter().filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie")).map(|(_, v)| v).collect();
+                assert_eq!(cookies, ["a=1; Path=/", "b=2; Path=/"], "{body}");
+            }
+            assert!(!add_header(&Ctx::background(), "x", "y"));
 
             srv.shutdown(Ctx::background().with_timeout(Duration::from_secs(5))).await.unwrap();
             task.await.unwrap().unwrap();
