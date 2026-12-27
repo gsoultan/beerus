@@ -6,6 +6,7 @@ pub mod ctx;
 pub mod encoding;
 pub mod endpoint;
 pub mod error;
+pub mod grpcx;
 pub mod httpx;
 pub mod job;
 pub mod log;
