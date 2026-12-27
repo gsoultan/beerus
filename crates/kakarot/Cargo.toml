@@ -1,0 +1,16 @@
+[package]
+name = "kakarot"
+description = "A layered, type-safe service framework: transport, middleware, endpoint, service, usecase, repository. Thread-per-core on kinetio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http.workspace = true
+kakarot-macros.workspace = true
+
+[lints]
+workspace = true
