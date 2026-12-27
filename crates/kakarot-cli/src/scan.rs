@@ -1,0 +1,306 @@
+//! Reads a crate's sources: which layer each file is in, what it uses,
+//! its structs and its `#[kakarot::service]` traits.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use syn::visit::Visit;
+
+/// One `.rs` file under `src/`.
+pub struct Source {
+    /// Relative to the project.
+    pub rel: PathBuf,
+    /// `domain`, `usecase`, ... or `""` for the crate root and `main`.
+    pub layer: String,
+    /// The parsed file.
+    pub file: syn::File,
+}
+
+/// A path the file refers to, with its line.
+pub struct Ref {
+    /// `crate::data::PgOrders`, `kakarot_data::outbox`, ...
+    pub path: Vec<String>,
+    /// 1-based.
+    pub line: usize,
+}
+
+/// A struct and its protobuf fields.
+pub struct Struct {
+    /// Its fields: tag, name, type.
+    pub fields: Vec<(u32, String, syn::Type)>,
+    /// Whether any field has a `#[proto]` attribute, or the struct has
+    /// none at all.
+    pub tagged: bool,
+}
+
+/// What kind of call a service method is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// `async fn(ctx, In) -> Result<Out>`.
+    Unary,
+    /// `fn(ctx, In) -> Messages<Out>`.
+    ServerStream,
+    /// `async fn(ctx, Messages<In>) -> Result<Out>`.
+    ClientStream,
+    /// `async fn(ctx, Messages<In>, Sink<Out>) -> Result<()>`.
+    Bidi,
+}
+
+/// One method of a service trait.
+pub struct Method {
+    /// The Rust name.
+    pub name: String,
+    /// `METHOD /path`, when exposed over HTTP.
+    pub http: Option<(String, usize)>,
+    /// The topic, when it handles a queue.
+    pub queue: Option<(String, usize)>,
+    /// Whether it is exposed over gRPC.
+    pub grpc: bool,
+    /// The call shape.
+    pub kind: Kind,
+    /// The message type in.
+    pub input: syn::Type,
+    /// The message type out.
+    pub output: syn::Type,
+    /// Its line.
+    pub line: usize,
+}
+
+/// A `#[kakarot::service("group")]` trait.
+pub struct Service {
+    /// The group, which is also the proto package.
+    pub group: String,
+    /// The trait's name.
+    pub name: String,
+    /// Its methods.
+    pub methods: Vec<Method>,
+    /// Where it is.
+    pub file: PathBuf,
+}
+
+/// Every source file of the crate at `dir`.
+///
+/// # Errors
+/// When there is no `src/`, or a file does not parse.
+pub fn sources(dir: &Path) -> Result<Vec<Source>, String> {
+    let src = dir.join("src");
+    if !src.is_dir() {
+        return Err(format!("kakarot: no src/ in {}", dir.display()));
+    }
+    let mut files = Vec::new();
+    walk(&src, &mut files).map_err(|e| format!("kakarot: {}: {e}", src.display()))?;
+    files.sort();
+    let mut out = Vec::new();
+    for path in files {
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let rel = path.strip_prefix(dir).unwrap_or(&path).to_path_buf();
+        let file = syn::parse_file(&text).map_err(|e| format!("{}:{}: {e}", rel.display(), e.span().start().line))?;
+        let under = path.strip_prefix(&src).unwrap_or(&path);
+        let first = under.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        let layer = first.strip_suffix(".rs").unwrap_or(&first).to_owned();
+        let layer = if matches!(layer.as_str(), "lib" | "main" | "bin") { String::new() } else { layer };
+        out.push(Source { rel, layer, file });
+    }
+    Ok(out)
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() {
+            walk(&p, out)?;
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+struct Paths(Vec<Ref>);
+
+impl<'a> Visit<'a> for Paths {
+    fn visit_path(&mut self, p: &'a syn::Path) {
+        let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+        if segs.len() > 1 {
+            let line = p.segments.first().map_or(0, |s| s.ident.span().start().line);
+            self.0.push(Ref { path: segs, line });
+        }
+        syn::visit::visit_path(self, p);
+    }
+
+    fn visit_item_use(&mut self, u: &'a syn::ItemUse) {
+        let line = u.use_token.span.start().line;
+        flatten(&u.tree, &mut Vec::new(), line, &mut self.0);
+    }
+}
+
+fn flatten(t: &syn::UseTree, prefix: &mut Vec<String>, line: usize, out: &mut Vec<Ref>) {
+    match t {
+        syn::UseTree::Path(p) => {
+            prefix.push(p.ident.to_string());
+            flatten(&p.tree, prefix, line, out);
+            prefix.pop();
+        }
+        syn::UseTree::Name(n) => out.push(Ref { path: [prefix.as_slice(), &[n.ident.to_string()]].concat(), line }),
+        syn::UseTree::Rename(r) => out.push(Ref { path: [prefix.as_slice(), &[r.ident.to_string()]].concat(), line }),
+        syn::UseTree::Glob(_) => out.push(Ref { path: prefix.clone(), line }),
+        syn::UseTree::Group(g) => {
+            for t in &g.items {
+                flatten(t, prefix, line, out);
+            }
+        }
+    }
+}
+
+/// The paths `file` refers to, in `use` items and in code.
+pub fn refs(file: &syn::File) -> Vec<Ref> {
+    let mut v = Paths(Vec::new());
+    v.visit_file(file);
+    v.0
+}
+
+fn items<'a>(items: &'a [syn::Item], out: &mut Vec<&'a syn::Item>) {
+    for it in items {
+        out.push(it);
+        if let syn::Item::Mod(m) = it {
+            if let Some((_, inner)) = &m.content {
+                self::items(inner, out);
+            }
+        }
+    }
+}
+
+fn all_items(file: &syn::File) -> Vec<&syn::Item> {
+    let mut out = Vec::new();
+    items(&file.items, &mut out);
+    out
+}
+
+fn proto_tag(attrs: &[syn::Attribute]) -> Option<u32> {
+    attrs.iter().filter(|a| a.path().is_ident("proto")).find_map(|a| a.parse_args::<syn::LitInt>().ok()?.base10_parse().ok())
+}
+
+/// The structs of every file, by name.
+pub fn structs(srcs: &[Source]) -> BTreeMap<String, Struct> {
+    let mut out = BTreeMap::new();
+    for s in srcs {
+        for it in all_items(&s.file) {
+            let syn::Item::Struct(st) = it else { continue };
+            let mut fields = Vec::new();
+            let mut any = false;
+            for f in &st.fields {
+                any = true;
+                if let (Some(tag), Some(name)) = (proto_tag(&f.attrs), &f.ident) {
+                    fields.push((tag, name.to_string().trim_start_matches("r#").to_owned(), f.ty.clone()));
+                }
+            }
+            fields.sort_by_key(|f| f.0);
+            let tagged = !fields.is_empty() || !any;
+            // Names repeat across layers (a usecase called after its input
+            // type): the one with protobuf tags is the message.
+            let name = st.ident.to_string();
+            if out.get(&name).is_some_and(|s: &Struct| !s.fields.is_empty() || (s.tagged && !tagged)) {
+                continue;
+            }
+            out.insert(name, Struct { fields, tagged });
+        }
+    }
+    out
+}
+
+/// The last segment of a type path and its generic arguments.
+pub fn split(ty: &syn::Type) -> Option<(String, Vec<syn::Type>)> {
+    let syn::Type::Path(p) = ty else { return None };
+    let last = p.path.segments.last()?;
+    let args = match &last.arguments {
+        syn::PathArguments::AngleBracketed(a) => a
+            .args
+            .iter()
+            .filter_map(|g| match g {
+                syn::GenericArgument::Type(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some((last.ident.to_string(), args))
+}
+
+fn attr_str(attrs: &[syn::Attribute], name: &str) -> Option<(String, usize)> {
+    let a = attrs.iter().find(|a| a.path().is_ident(name))?;
+    let lit = a.parse_args::<syn::LitStr>().ok()?;
+    Some((lit.value(), a.pound_token.span.start().line))
+}
+
+fn group_of(attrs: &[syn::Attribute]) -> Option<String> {
+    let a = attrs.iter().find(|a| a.path().segments.last().is_some_and(|s| s.ident == "service"))?;
+    a.parse_args::<syn::LitStr>().ok().map(|l| l.value())
+}
+
+fn method(f: &syn::TraitItemFn) -> Option<Method> {
+    let inputs: Vec<&syn::Type> = f
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|a| match a {
+            syn::FnArg::Typed(t) => Some(&*t.ty),
+            syn::FnArg::Receiver(_) => None,
+        })
+        .collect();
+    let ret = match &f.sig.output {
+        syn::ReturnType::Type(_, t) => (**t).clone(),
+        syn::ReturnType::Default => return None,
+    };
+    let (ret_name, ret_args) = split(&ret)?;
+    let first = |t: &syn::Type| split(t).and_then(|(_, a)| a.into_iter().next());
+    let (kind, input, output) = match (inputs.as_slice(), ret_name.as_str()) {
+        ([_, i], "Messages") => (Kind::ServerStream, (*i).clone(), ret_args.first()?.clone()),
+        ([_, i], _) if split(i)?.0 == "Messages" => (Kind::ClientStream, first(i)?, ret_args.first()?.clone()),
+        ([_, i], _) => (Kind::Unary, (*i).clone(), ret_args.first()?.clone()),
+        ([_, i, o], _) => (Kind::Bidi, first(i)?, first(o)?),
+        _ => return None,
+    };
+    Some(Method {
+        name: f.sig.ident.to_string(),
+        http: attr_str(&f.attrs, "http"),
+        queue: attr_str(&f.attrs, "queue"),
+        grpc: f.attrs.iter().any(|a| a.path().is_ident("grpc")),
+        kind,
+        input,
+        output,
+        line: f.sig.ident.span().start().line,
+    })
+}
+
+/// The service traits of every file.
+pub fn services(srcs: &[Source]) -> Vec<Service> {
+    let mut out = Vec::new();
+    for s in srcs {
+        for it in all_items(&s.file) {
+            let syn::Item::Trait(t) = it else { continue };
+            let Some(group) = group_of(&t.attrs) else { continue };
+            let methods = t
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    syn::TraitItem::Fn(f) => method(f),
+                    _ => None,
+                })
+                .collect();
+            out.push(Service { group, name: t.ident.to_string(), methods, file: s.rel.clone() });
+        }
+    }
+    out
+}
+
+/// `place_order` as `PlaceOrder`, the way the macro names gRPC methods.
+pub fn pascal(s: &str) -> String {
+    s.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+        })
+        .collect()
+}

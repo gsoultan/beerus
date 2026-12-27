@@ -1,0 +1,54 @@
+// The OrderService contract for gRPC clients. Written by `kakarot proto` from src/service.rs; edit
+// the Rust types and run it again.
+syntax = "proto3";
+
+package order;
+
+service OrderService {
+  rpc PlaceOrder(PlaceOrder) returns (Order);
+  rpc GetOrder(GetOrder) returns (Order);
+  rpc ListOrders(ListOrders) returns (OrderPage);
+  rpc ExportOrders(ExportOrders) returns (stream Order);
+}
+
+message ExportOrders {
+  string customer_id = 1;
+}
+
+message GetOrder {
+  string id = 1;
+}
+
+message LineItem {
+  string sku = 1;
+  int32 quantity = 2;
+}
+
+message ListOrders {
+  string customer_id = 1;
+  PageRequest page = 2;
+}
+
+message Order {
+  string id = 1;
+  string customer_id = 2;
+  string status = 3;
+  repeated LineItem items = 4;
+  string created_at = 5;
+}
+
+message OrderPage {
+  repeated Order items = 1;
+  string next = 2;
+}
+
+message PageRequest {
+  string cursor = 1;
+  int64 limit = 2;
+}
+
+message PlaceOrder {
+  string customer_id = 1;
+  repeated LineItem items = 2;
+  string key = 3;
+}
