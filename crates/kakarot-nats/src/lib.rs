@@ -33,6 +33,10 @@ use kinetio_http::json::{self, Value};
 mod conn;
 
 pub use conn::{Conn, Msg, Options, Subscription};
+#[cfg(feature = "nkeys")]
+pub use nkey::{Credentials, KeyPair};
+#[cfg(feature = "nkeys")]
+mod nkey;
 
 use conn::json_obj;
 
@@ -132,6 +136,41 @@ impl Broker {
     #[must_use]
     pub fn backoff(self, d: Duration) -> Broker {
         update(self, |i| i.backoff = d)
+    }
+
+    /// Encrypt the connection, trusting `tls`'s roots. A `tls://` URL
+    /// trusts the system's without this.
+    #[must_use]
+    pub fn tls(self, tls: kakarot::net::TlsConfig) -> Broker {
+        update(self, |i| i.opts.tls = Some(tls))
+    }
+
+    /// Authenticate with an nkey seed (`SU...`).
+    ///
+    /// # Errors
+    /// `INVALID` for a bad seed.
+    #[cfg(feature = "nkeys")]
+    pub fn nkey(self, seed: &str) -> Result<Broker> {
+        let key = Rc::new(KeyPair::from_seed(seed)?);
+        Ok(update(self, |i| (i.opts.nkey, i.opts.jwt) = (Some(key), None)))
+    }
+
+    /// Authenticate with a `.creds` file: a user JWT and its seed.
+    ///
+    /// # Errors
+    /// `INVALID` when the file cannot be read or parsed.
+    #[cfg(feature = "nkeys")]
+    pub fn credentials(self, path: &str) -> Result<Broker> {
+        let text = std::fs::read_to_string(path).map_err(|e| Error::new(Code::INVALID, format!("nats: {path}: {e}")))?;
+        let c = Credentials::parse(&text)?;
+        Ok(update(self, |i| (i.opts.nkey, i.opts.jwt) = (Some(Rc::new(c.key)), Some(c.jwt))))
+    }
+
+    /// Use `conn`, a connection made elsewhere, until it closes; the broker
+    /// then connects with its own options.
+    #[must_use]
+    pub fn connection(self, conn: Conn) -> Broker {
+        update(self, |i| *i.conn.get_mut() = Some(conn))
     }
 
     /// Where connection trouble is logged.

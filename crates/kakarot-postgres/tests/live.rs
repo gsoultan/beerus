@@ -95,3 +95,36 @@ fn authentication_methods() {
         }
     });
 }
+
+/// `PG_TLS_URL` names a role the server admits only over TLS, with
+/// `sslrootcert` pointing at the CA that signed the server's certificate.
+#[cfg(feature = "tls")]
+#[test]
+fn tls() {
+    use kakarot_postgres::SslMode;
+    let Some(u) = url("PG_TLS_URL") else { return };
+    kinetio::block_on(async move {
+        let cfg = Config::parse(&u).unwrap();
+        let ssl = "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()";
+        let c = kakarot_postgres::Conn::connect(&cfg).await.unwrap();
+        assert!(c.query_one(ssl, &[]).await.unwrap().get::<bool>(0).unwrap());
+        // require encrypts without the roots; prefer does when it can.
+        for mode in [SslMode::Require, SslMode::Prefer] {
+            let cfg = Config { ssl_mode: mode, ssl_root_cert: None, ..cfg.clone() };
+            let c = kakarot_postgres::Conn::connect(&cfg).await.unwrap();
+            assert!(c.query_one(ssl, &[]).await.unwrap().get::<bool>(0).unwrap(), "{mode:?}");
+        }
+        // The system roots do not trust the test CA.
+        let untrusted = Config { ssl_mode: SslMode::VerifyFull, ssl_root_cert: None, ..cfg.clone() };
+        let e = kakarot_postgres::Conn::connect(&untrusted).await.unwrap_err();
+        assert!(e.to_string().contains("certificate"), "{e}");
+        // A certificate for localhost does not name another host.
+        // (the test certificate names localhost only).
+        let wrong = Config { host: "127.0.0.1".into(), ..cfg.clone() };
+        let e = kakarot_postgres::Conn::connect(&wrong).await.unwrap_err();
+        assert!(e.to_string().contains("certificate"), "{e}");
+        // pg_hba.conf turns the role away in plain text.
+        let plain = Config { ssl_mode: SslMode::Disable, ..cfg.clone() };
+        assert!(kakarot_postgres::Conn::connect(&plain).await.is_err());
+    });
+}

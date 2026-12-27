@@ -28,7 +28,7 @@ mod pool;
 mod row;
 pub mod types;
 
-pub use config::Config;
+pub use config::{Config, SslMode};
 pub use conn::{Conn, Outcome};
 pub use error::{Kind, PgError, Result};
 pub use pool::{Options, Pool, Pooled};

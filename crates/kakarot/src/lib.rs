@@ -21,6 +21,7 @@ pub mod httpx;
 pub mod job;
 pub mod log;
 pub mod middleware;
+pub mod net;
 pub mod page;
 mod pipe;
 pub mod queue;

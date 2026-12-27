@@ -22,7 +22,8 @@
 //! A topic that does not exist yet is created on first use when the
 //! cluster allows that (`auto.create.topics.enable`, Kafka's default).
 //! Records are produced uncompressed and only uncompressed batches can be
-//! consumed; the client speaks plain TCP, without TLS or SASL.
+//! consumed. Connections can be encrypted ([`Broker::tls`], with the `tls`
+//! feature) and authenticated with SASL PLAIN or SCRAM ([`Broker::sasl`]).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -36,8 +37,11 @@ use kinetio::sync::CancellationToken;
 mod client;
 mod group;
 mod proto;
+mod sasl;
 
-use client::{code, Client};
+pub use sasl::Sasl;
+
+use client::{code, Client, Settings};
 use group::Member;
 use proto::Record;
 
@@ -50,6 +54,8 @@ struct Inner {
     seeds: Vec<(String, u16)>,
     group: String,
     client_id: String,
+    tls: Option<kakarot::net::TlsConfig>,
+    sasl: Option<Sasl>,
     max_deliver: i32,
     backoff: Duration,
     dead_letter: String,
@@ -98,6 +104,8 @@ impl Broker {
                 seeds,
                 group: String::new(),
                 client_id: "kakarot".into(),
+                tls: None,
+                sasl: None,
                 max_deliver: 10,
                 backoff: Duration::from_secs(1),
                 dead_letter: String::new(),
@@ -118,6 +126,19 @@ impl Broker {
     #[must_use]
     pub fn client_id(self, id: &str) -> Broker {
         update(self, |i| i.client_id = id.to_owned())
+    }
+
+    /// Encrypt connections, trusting `tls`'s roots.
+    #[must_use]
+    pub fn tls(self, tls: kakarot::net::TlsConfig) -> Broker {
+        update(self, |i| i.tls = Some(tls))
+    }
+
+    /// Authenticate with SASL: [`Sasl::plain`] (over TLS only),
+    /// [`Sasl::scram_sha256`] or [`Sasl::scram_sha512`].
+    #[must_use]
+    pub fn sasl(self, sasl: Sasl) -> Broker {
+        update(self, |i| i.sasl = Some(sasl))
     }
 
     /// How often one message is handed to a handler at most; default 10.
@@ -147,7 +168,8 @@ impl Broker {
     }
 
     fn client(&self) -> Client {
-        Client::new(self.i.seeds.clone(), &self.i.client_id)
+        let settings = Settings { client_id: self.i.client_id.clone(), tls: self.i.tls.clone(), sasl: self.i.sasl.clone() };
+        Client::new(self.i.seeds.clone(), Rc::new(settings))
     }
 
     fn producer(&self) -> Rc<Client> {

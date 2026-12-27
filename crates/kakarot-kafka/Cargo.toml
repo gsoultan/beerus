@@ -11,5 +11,9 @@ repository.workspace = true
 kinetio.workspace = true
 kakarot.workspace = true
 
+[features]
+# Connect over TLS (`Broker::tls`).
+tls = ["kakarot/tls"]
+
 [lints]
 workspace = true

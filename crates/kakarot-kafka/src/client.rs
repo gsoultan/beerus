@@ -7,10 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use kakarot::{Code, Error, Result};
-use kinetio::net::TcpStream;
+use kakarot::net::{Conn as Net, TlsConfig};
 use kinetio::sync::Semaphore;
 
 use crate::proto::{Malformed, Record, R, W};
+use crate::sasl::Sasl;
 
 pub(crate) mod api {
     pub const PRODUCE: i16 = 0;
@@ -24,6 +25,8 @@ pub(crate) mod api {
     pub const HEARTBEAT: i16 = 12;
     pub const LEAVE_GROUP: i16 = 13;
     pub const SYNC_GROUP: i16 = 14;
+    pub const SASL_HANDSHAKE: i16 = 17;
+    pub const SASL_AUTHENTICATE: i16 = 36;
 }
 
 /// Kafka error codes this client reacts to.
@@ -67,21 +70,108 @@ impl From<Malformed> for Error {
 }
 
 struct Wire {
-    stream: TcpStream,
+    stream: Net,
     corr: i32,
+}
+
+/// How every connection of a client is made.
+pub(crate) struct Settings {
+    pub client_id: String,
+    pub tls: Option<TlsConfig>,
+    pub sasl: Option<Sasl>,
 }
 
 /// One broker; calls to it run one at a time.
 pub(crate) struct Node {
     addr: (String, u16),
-    client_id: String,
+    settings: Rc<Settings>,
     lock: Semaphore,
     wire: RefCell<Option<Wire>>,
 }
 
 impl Node {
-    fn new(addr: (String, u16), client_id: &str) -> Node {
-        Node { addr, client_id: client_id.to_owned(), lock: Semaphore::new(1), wire: RefCell::new(None) }
+    fn new(addr: (String, u16), settings: &Rc<Settings>) -> Node {
+        Node { addr, settings: settings.clone(), lock: Semaphore::new(1), wire: RefCell::new(None) }
+    }
+
+    fn io(&self, e: std::io::Error) -> Error {
+        unavailable(format!("kafka {}:{}: {e}", self.addr.0, self.addr.1))
+    }
+
+    /// Connect, start TLS and authenticate, as the settings say.
+    async fn open(&self) -> Result<Wire> {
+        let mut stream = Net::connect(&self.addr.0, self.addr.1).await.map_err(|e| self.io(e))?;
+        if let Some(tls) = &self.settings.tls {
+            stream = stream.start_tls(tls, &self.addr.0).await.map_err(|e| self.io(e))?;
+        }
+        let mut w = Wire { stream, corr: 0 };
+        if let Some(sasl) = &self.settings.sasl {
+            self.authenticate(&mut w, sasl).await?;
+        }
+        Ok(w)
+    }
+
+    async fn authenticate(&self, w: &mut Wire, sasl: &Sasl) -> Result<()> {
+        let mut req = W::default();
+        req.str(sasl.name());
+        let body = self.exchange(w, api::SASL_HANDSHAKE, 1, &req.0).await?;
+        let mut r = R(&body);
+        let err = r.i16()?;
+        if err != 0 {
+            let offered = (0..r.len()?).map(|_| r.str()).collect::<std::result::Result<Vec<_>, _>>()?;
+            return Err(Error::new(Code::UNAUTHORIZED, format!("kafka: the broker does not offer {} (it offers {})", sasl.name(), offered.join(", "))));
+        }
+        let mut conversation = sasl.start();
+        let mut from_server = Vec::new();
+        while let Some(msg) = conversation.next(&from_server)? {
+            let mut req = W::default();
+            req.bytes(&msg);
+            let body = self.exchange(w, api::SASL_AUTHENTICATE, 1, &req.0).await?;
+            let mut r = R(&body);
+            let err = r.i16()?;
+            let message = r.nstr()?.unwrap_or_default();
+            if err != 0 {
+                return Err(Error::new(Code::UNAUTHORIZED, format!("kafka: authentication failed: {message} (error code {err})")));
+            }
+            from_server = r.bytes()?.to_vec();
+        }
+        Ok(())
+    }
+
+    /// One request and its response body over `w`.
+    async fn exchange(&self, w: &mut Wire, key: i16, version: i16, body: &[u8]) -> Result<Vec<u8>> {
+        w.corr = w.corr.wrapping_add(1);
+        let mut req = W::default();
+        req.i32(0).i16(key).i16(version).i32(w.corr).nstr(Some(&self.settings.client_id));
+        req.0.extend_from_slice(body);
+        let size = i32::try_from(req.0.len() - 4).unwrap_or(i32::MAX);
+        req.0[..4].copy_from_slice(&size.to_be_bytes());
+        let (r, _) = w.stream.write_all(req.0).await;
+        r.map_err(|e| self.io(e))?;
+        let mut buf: Vec<u8> = Vec::with_capacity(64 * 1024);
+        let mut want = 4usize;
+        while buf.len() < want {
+            if buf.capacity() - buf.len() < 16 * 1024 {
+                buf.reserve(want.saturating_sub(buf.len()).max(16 * 1024));
+            }
+            let (r, b) = w.stream.read(buf).await;
+            buf = b;
+            if r.map_err(|e| self.io(e))? == 0 {
+                return Err(unavailable("kafka: the broker closed the connection"));
+            }
+            if want == 4 && buf.len() >= 4 {
+                let n = usize::try_from(i32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]])).map_err(|_| unavailable("kafka: bad frame"))?;
+                if n > 256 * 1024 * 1024 {
+                    return Err(unavailable("kafka: frame too large"));
+                }
+                want = 4 + n;
+            }
+        }
+        let mut r = R(&buf[4..want]);
+        if r.i32()? != w.corr {
+            return Err(unavailable("kafka: correlation id mismatch"));
+        }
+        Ok(r.0.to_vec())
     }
 
     /// Send one request and read its response body. A call cut short or
@@ -92,45 +182,9 @@ impl Node {
         let exchange = async {
             let mut w = match wire {
                 Some(w) => w,
-                None => {
-                    let stream = TcpStream::connect_host(&self.addr.0, self.addr.1).await.map_err(|e| unavailable(format!("kafka {}:{}: {e}", self.addr.0, self.addr.1)))?;
-                    let _ = stream.set_nodelay(true);
-                    Wire { stream, corr: 0 }
-                }
+                None => self.open().await?,
             };
-            w.corr = w.corr.wrapping_add(1);
-            let mut req = W::default();
-            req.i32(0).i16(key).i16(version).i32(w.corr).nstr(Some(&self.client_id));
-            req.0.extend_from_slice(body);
-            let size = i32::try_from(req.0.len() - 4).unwrap_or(i32::MAX);
-            req.0[..4].copy_from_slice(&size.to_be_bytes());
-            let io = |e: std::io::Error| unavailable(format!("kafka {}:{}: {e}", self.addr.0, self.addr.1));
-            let (r, _) = w.stream.write_all(req.0).await;
-            r.map_err(io)?;
-            let mut buf: Vec<u8> = Vec::with_capacity(64 * 1024);
-            let mut want = 4usize;
-            while buf.len() < want {
-                if buf.capacity() - buf.len() < 16 * 1024 {
-                    buf.reserve(want.saturating_sub(buf.len()).max(16 * 1024));
-                }
-                let (r, b) = w.stream.read(buf).await;
-                buf = b;
-                if r.map_err(io)? == 0 {
-                    return Err(unavailable("kafka: the broker closed the connection"));
-                }
-                if want == 4 && buf.len() >= 4 {
-                    let n = usize::try_from(i32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]])).map_err(|_| unavailable("kafka: bad frame"))?;
-                    if n > 256 * 1024 * 1024 {
-                        return Err(unavailable("kafka: frame too large"));
-                    }
-                    want = 4 + n;
-                }
-            }
-            let mut r = R(&buf[4..want]);
-            if r.i32()? != w.corr {
-                return Err(unavailable("kafka: correlation id mismatch"));
-            }
-            let body = r.0.to_vec();
+            let body = self.exchange(&mut w, key, version, body).await?;
             Ok((w, body))
         };
         match kinetio::time::timeout(timeout, exchange).await {
@@ -153,7 +207,7 @@ pub(crate) struct TopicMeta {
 /// The connections and metadata of one producer or one consumer.
 pub(crate) struct Client {
     seeds: Vec<(String, u16)>,
-    client_id: String,
+    settings: Rc<Settings>,
     pub(crate) timeout: Duration,
     seed: Cell<usize>,
     bootstrap: RefCell<Option<Rc<Node>>>,
@@ -163,10 +217,10 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    pub(crate) fn new(seeds: Vec<(String, u16)>, client_id: &str) -> Client {
+    pub(crate) fn new(seeds: Vec<(String, u16)>, settings: Rc<Settings>) -> Client {
         Client {
             seeds,
-            client_id: client_id.to_owned(),
+            settings,
             timeout: Duration::from_secs(30),
             seed: Cell::new(0),
             bootstrap: RefCell::new(None),
@@ -177,7 +231,7 @@ impl Client {
     }
 
     pub(crate) fn node_at(&self, addr: (String, u16)) -> Rc<Node> {
-        Rc::new(Node::new(addr, &self.client_id))
+        Rc::new(Node::new(addr, &self.settings))
     }
 
     pub(crate) fn node(&self, id: i32) -> Result<Rc<Node>> {
@@ -192,7 +246,7 @@ impl Client {
             .borrow_mut()
             .get_or_insert_with(|| {
                 let i = self.seed.get() % self.seeds.len().max(1);
-                Rc::new(Node::new(self.seeds[i].clone(), &self.client_id))
+                Rc::new(Node::new(self.seeds[i].clone(), &self.settings))
             })
             .clone()
     }
@@ -233,7 +287,7 @@ impl Client {
             let mut known = self.nodes.borrow_mut();
             known.retain(|id, n| nodes.get(id) == Some(&n.addr));
             for (id, addr) in nodes {
-                known.entry(id).or_insert_with(|| Rc::new(Node::new(addr, &self.client_id)));
+                known.entry(id).or_insert_with(|| Rc::new(Node::new(addr, &self.settings)));
             }
         }
         for _ in 0..r.len()? {

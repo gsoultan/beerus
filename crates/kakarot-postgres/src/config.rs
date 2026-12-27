@@ -20,6 +20,39 @@ pub struct Config {
     pub application_name: String,
     /// How long connecting may take; default 10 s.
     pub connect_timeout: Duration,
+    /// Whether to encrypt, from `sslmode`; default [`SslMode::Prefer`].
+    pub ssl_mode: SslMode,
+    /// A PEM file of the certificates to trust, from `sslrootcert`;
+    /// default the system's.
+    pub ssl_root_cert: Option<String>,
+}
+
+/// PostgreSQL's `sslmode`. TLS needs the `tls` feature; without it every
+/// mode but `require`, `verify-ca` and `verify-full` connects in plain text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SslMode {
+    /// Never encrypt.
+    Disable,
+    /// Plain text; libpq would try TLS only after plain text fails.
+    Allow,
+    /// Encrypt when the server offers it, without checking its certificate.
+    Prefer,
+    /// Always encrypt; check the certificate only when `sslrootcert` names
+    /// the roots, as libpq does.
+    Require,
+    /// Encrypt and check the certificate against the roots. This client
+    /// also checks that it names the host, as `verify-full` does.
+    VerifyCa,
+    /// Encrypt, check the certificate and that it names the host.
+    VerifyFull,
+}
+
+impl SslMode {
+    /// Whether the connection must be encrypted.
+    #[must_use]
+    pub fn required(self) -> bool {
+        matches!(self, SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull)
+    }
 }
 
 impl std::fmt::Debug for Config {
@@ -39,8 +72,9 @@ fn decode(s: &str) -> Result<String> {
 }
 
 impl Config {
-    /// Parse a `postgres://` or `postgresql://` URL. Only `sslmode`
-    /// `disable` and `prefer` are accepted: this client speaks plain TCP.
+    /// Parse a `postgres://` or `postgresql://` URL, with the parameters
+    /// `sslmode`, `sslrootcert`, `application_name`, `connect_timeout`,
+    /// `user`, `password` and `dbname`.
     ///
     /// # Errors
     /// [`Kind::Config`] for a malformed URL.
@@ -72,13 +106,25 @@ impl Config {
             password,
             application_name: "kakarot".into(),
             connect_timeout: Duration::from_secs(10),
+            ssl_mode: SslMode::Prefer,
+            ssl_root_cert: None,
         };
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
             let v = decode(v)?;
             match k {
-                "sslmode" if v == "disable" || v == "prefer" || v == "allow" => {}
-                "sslmode" => return Err(bad("TLS is not supported; use sslmode=disable or a local proxy")),
+                "sslmode" => {
+                    c.ssl_mode = match v.as_str() {
+                        "disable" => SslMode::Disable,
+                        "allow" => SslMode::Allow,
+                        "prefer" => SslMode::Prefer,
+                        "require" => SslMode::Require,
+                        "verify-ca" => SslMode::VerifyCa,
+                        "verify-full" => SslMode::VerifyFull,
+                        _ => return Err(bad("bad sslmode")),
+                    }
+                }
+                "sslrootcert" => c.ssl_root_cert = Some(v),
                 "application_name" => c.application_name = v,
                 "connect_timeout" => c.connect_timeout = Duration::from_secs(v.parse().map_err(|_| bad("bad connect_timeout"))?),
                 "user" => c.user = v,
@@ -102,7 +148,10 @@ mod tests {
         assert_eq!(c.connect_timeout, Duration::from_secs(3));
         let c = Config::parse("postgresql://localhost").unwrap();
         assert_eq!((c.user.as_str(), c.port, c.database.as_str()), ("postgres", 5432, "postgres"));
-        assert!(Config::parse("postgres://x/y?sslmode=require").is_err());
+        assert_eq!(c.ssl_mode, SslMode::Prefer);
+        let c = Config::parse("postgres://x/y?sslmode=verify-full&sslrootcert=/etc/ca.pem").unwrap();
+        assert_eq!((c.ssl_mode, c.ssl_root_cert.as_deref()), (SslMode::VerifyFull, Some("/etc/ca.pem")));
+        assert!(Config::parse("postgres://x/y?sslmode=sometimes").is_err());
         assert!(!format!("{c:?}").contains("password"));
     }
 }
