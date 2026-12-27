@@ -116,7 +116,8 @@ impl TxManager for Tx {
     }
 }
 
-/// The body type for [`TestServer::send`] when the body does not matter.
+/// The body type for [`TestServer::send`] when the body does not matter;
+/// it is left undecoded in [`TestResponse::raw`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ignore;
 
@@ -237,7 +238,7 @@ impl TestServer {
     /// # Panics
     /// When the request fails, the method is unknown, or a success body is
     /// not a `T`.
-    pub async fn send<T: FromJson>(&self, method: &str, target: &str, body: impl Into<Body>, headers: &[(&str, &str)]) -> TestResponse<T> {
+    pub async fn send<T: FromJson + 'static>(&self, method: &str, target: &str, body: impl Into<Body>, headers: &[(&str, &str)]) -> TestResponse<T> {
         let m = Method::from_bytes(method.as_bytes()).unwrap_or_else(|| panic!("unknown method {method}"));
         let mut req = self.client.request(m, &format!("{}{target}", self.base));
         if let Body::Raw(b) = body.into() {
@@ -257,6 +258,10 @@ impl TestServer {
         if status >= 400 {
             // A custom error encoder may use another shape: see `raw`.
             res.error = json::from_slice(&res.raw).unwrap_or_default();
+            return res;
+        }
+        if std::any::TypeId::of::<T>() == std::any::TypeId::of::<Ignore>() {
+            // Not decoded at all, so a stream (NDJSON, SSE) is fine too.
             return res;
         }
         match json::from_slice(&res.raw) {

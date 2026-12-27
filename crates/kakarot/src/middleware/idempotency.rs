@@ -13,8 +13,9 @@ use crate::error::{Code, Error, Result};
 /// Implemented by requests that carry an idempotency key, usually a field
 /// read from the `Idempotency-Key` header.
 pub trait Keyed {
-    /// The key; empty when the caller sent none.
-    fn idempotency_key(&self) -> &str;
+    /// The key; empty when the caller sent none. It may combine fields,
+    /// such as the customer and the client's key, to scope it.
+    fn idempotency_key(&self) -> std::borrow::Cow<'_, str>;
 }
 
 /// Remembers responses by key. It is typed by the response, so a stored
@@ -73,7 +74,8 @@ where
         let scope = format!("{}.{}/", op.service, op.method);
         let (store, caller) = (store.clone(), caller.clone());
         Endpoint::new(async move |ctx: Ctx, req: Req| {
-            let raw = req.idempotency_key();
+            let raw = req.idempotency_key().into_owned();
+            let raw = raw.as_str();
             if raw.is_empty() {
                 return next.call(ctx, req).await;
             }
@@ -207,8 +209,8 @@ mod tests {
     }
 
     impl Keyed for Place {
-        fn idempotency_key(&self) -> &str {
-            &self.key
+        fn idempotency_key(&self) -> std::borrow::Cow<'_, str> {
+            self.key.as_str().into()
         }
     }
 

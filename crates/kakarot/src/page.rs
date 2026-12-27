@@ -63,6 +63,54 @@ impl PageRequest {
     }
 }
 
+/// Protobuf: `repeated T items = 1; string next = 2;`, so a page can be
+/// a gRPC response.
+impl<T: kinetio_http::protobuf::Message> kinetio_http::protobuf::Message for Page<T> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        use kinetio_http::protobuf::{field, Plain};
+        field::encode_repeated::<Plain, T>(1, &self.items, out);
+        field::encode_single::<Plain, String>(2, &self.next, out);
+    }
+
+    fn merge_field(
+        &mut self,
+        tag: u32,
+        wire: kinetio_http::protobuf::WireType,
+        reader: &mut kinetio_http::protobuf::Reader<'_>,
+    ) -> std::result::Result<(), kinetio_http::protobuf::DecodeError> {
+        use kinetio_http::protobuf::{field, Plain};
+        match tag {
+            1 => field::merge_repeated::<Plain, T>(&mut self.items, wire, reader),
+            2 => field::merge_single::<Plain, String>(&mut self.next, wire, reader),
+            _ => reader.skip(wire),
+        }
+    }
+}
+
+/// Protobuf: `string cursor = 1; int64 limit = 2;`, so a list request can
+/// embed it as a message field.
+impl kinetio_http::protobuf::Message for PageRequest {
+    fn encode(&self, out: &mut Vec<u8>) {
+        use kinetio_http::protobuf::{field, Plain};
+        field::encode_single::<Plain, String>(1, &self.cursor, out);
+        field::encode_single::<Plain, i64>(2, &self.limit, out);
+    }
+
+    fn merge_field(
+        &mut self,
+        tag: u32,
+        wire: kinetio_http::protobuf::WireType,
+        reader: &mut kinetio_http::protobuf::Reader<'_>,
+    ) -> std::result::Result<(), kinetio_http::protobuf::DecodeError> {
+        use kinetio_http::protobuf::{field, Plain};
+        match tag {
+            1 => field::merge_single::<Plain, String>(&mut self.cursor, wire, reader),
+            2 => field::merge_single::<Plain, i64>(&mut self.limit, wire, reader),
+            _ => reader.skip(wire),
+        }
+    }
+}
+
 /// Turn a typed position, usually the last row's sort key, into an opaque
 /// cursor. Cursors are encoded, not signed or encrypted: a client can read
 /// and forge one. Use a cursor only as a position inside a query that is
@@ -119,6 +167,20 @@ mod tests {
         assert!(last.next.is_empty());
         assert_eq!(json::to_string(&last), r#"{"items":[1,2]}"#);
         assert_eq!(json::to_string(&p), format!(r#"{{"items":[10,20],"next":"{}"}}"#, p.next));
+    }
+
+    #[test]
+    fn pages_travel_as_protobuf() {
+        use kinetio_http::protobuf::Message;
+        #[derive(Clone, Debug, Default, PartialEq, kinetio_http::protobuf::Message)]
+        struct Item {
+            #[proto(1)]
+            id: String,
+        }
+        let p = Page { items: vec![Item { id: "a".into() }, Item { id: "b".into() }], next: "c".into() };
+        assert_eq!(Page::<Item>::decode(&p.encode_to_vec()).unwrap(), p);
+        let r = PageRequest { cursor: "x".into(), limit: 5 };
+        assert_eq!(PageRequest::decode(&r.encode_to_vec()).unwrap(), r);
     }
 
     #[test]

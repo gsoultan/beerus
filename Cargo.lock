@@ -418,6 +418,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "orders"
+version = "0.1.0"
+dependencies = [
+ "kakarot",
+ "kakarot-data",
+ "kakarot-otel",
+ "kinetio",
+ "kinetio-http",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
