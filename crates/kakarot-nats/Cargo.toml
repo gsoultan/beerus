@@ -1,0 +1,16 @@
+[package]
+name = "kakarot-nats"
+description = "NATS JetStream for kakarot queue consumers and the outbox relay, with its own client on kinetio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http.workspace = true
+kakarot.workspace = true
+
+[lints]
+workspace = true

@@ -26,6 +26,15 @@ name = "kakarot-macros"
 version = "0.1.0"
 
 [[package]]
+name = "kakarot-nats"
+version = "0.1.0"
+dependencies = [
+ "kakarot",
+ "kinetio",
+ "kinetio-http",
+]
+
+[[package]]
 name = "kakarot-postgres"
 version = "0.1.0"
 dependencies = [
