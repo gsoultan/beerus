@@ -129,3 +129,31 @@ fn traces_continue_across_headers() {
     assert_eq!(spans[0].span_context.trace_id().to_string(), "0af7651916cd43dd8448eb211c80319c");
     assert_eq!(spans[0].parent_span_id.to_string(), "b7ad6b7169203331");
 }
+
+#[test]
+fn outgoing_http_calls_carry_the_trace() {
+    opentelemetry::global::set_text_map_propagator(TextMapCompositePropagator::new(vec![Box::new(TraceContextPropagator::new())]));
+    kinetio::block_on(async move {
+        let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = kinetio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::with_capacity(4096);
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let (r, b) = stream.read(buf).await;
+                buf = b;
+                assert!(r.unwrap() > 0);
+            }
+            let (r, _) = stream.write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n".to_vec()).await;
+            r.unwrap();
+            String::from_utf8(buf).unwrap().to_ascii_lowercase()
+        });
+        let parent: BTreeMap<String, String> = [("traceparent".to_owned(), "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".to_owned())].into();
+        let ctx = kakarot_otel::with_headers(Ctx::background(), &parent);
+        let client = kinetio_http::client::Client::new();
+        let resp = kakarot_otel::inject(&ctx, client.get(&format!("http://{addr}/invoices"))).send().await.unwrap();
+        assert_eq!(resp.status().as_u16(), 204);
+        let request = server.await.unwrap();
+        assert!(request.contains("traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"), "{request}");
+    });
+}
