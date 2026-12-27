@@ -12,6 +12,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kakarot-data"
+version = "0.1.0"
+dependencies = [
+ "kakarot",
+ "kakarot-postgres",
+ "kinetio",
+ "kinetio-http",
+]
+
+[[package]]
 name = "kakarot-macros"
 version = "0.1.0"
 
