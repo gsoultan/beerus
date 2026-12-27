@@ -1,0 +1,15 @@
+[package]
+name = "kakarot-kafka"
+description = "Kafka for kakarot queue consumers and the outbox relay, with its own client on kinetio: record batches v2, consumer groups."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+kakarot.workspace = true
+
+[lints]
+workspace = true

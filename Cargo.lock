@@ -22,6 +22,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kakarot-kafka"
+version = "0.1.0"
+dependencies = [
+ "kakarot",
+ "kinetio",
+]
+
+[[package]]
 name = "kakarot-macros"
 version = "0.1.0"
 
