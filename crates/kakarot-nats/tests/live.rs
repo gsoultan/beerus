@@ -52,7 +52,7 @@ fn publishes_and_consumes_with_redelivery() {
         eventually(Duration::from_secs(10), "messages handled", || got.borrow().len() >= 3).await;
         kinetio::time::sleep(Duration::from_millis(200)).await;
         serving.stop().await;
-        let got = got.borrow();
+        let got = got.borrow().clone();
         assert_eq!(got.len(), 3, "{got:?}");
         assert_eq!((got[0].id.as_str(), got[0].key.as_str()), ("a", "key-a"));
         assert_eq!(got[0].headers.get("traceparent").map(String::as_str), Some("00-1-2-01"));

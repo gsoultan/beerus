@@ -112,7 +112,7 @@ impl Accounts for PgAccounts {
             return Err(Error::internal_msg("lock needs a transaction"));
         }
         if let Some(bad) = ids.iter().find(|id| !is_uuid(id)) {
-            return Err(Error::not_found("account", *bad));
+            return Err(Error::not_found("account", bad));
         }
         let list = ids.join(",");
         let rows = executor(ctx, &self.pool)
@@ -125,7 +125,7 @@ impl Accounts for PgAccounts {
             out.insert(a.id.clone(), a);
         }
         if let Some(missing) = ids.iter().find(|id| !out.contains_key(**id)) {
-            return Err(Error::not_found("account", *missing));
+            return Err(Error::not_found("account", missing));
         }
         Ok(out)
     }

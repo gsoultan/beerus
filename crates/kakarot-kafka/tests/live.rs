@@ -60,7 +60,7 @@ fn produces_consumes_retries_and_dead_letters() {
             ids,
             [("a", 0), ("b", 0), ("b", 1), ("c", 0), ("c", 1), ("c", 2), ("d", 0)].map(|(i, a)| (i.to_owned(), a)).to_vec(),
         );
-        let first = &seen.borrow()[0];
+        let first = seen.borrow()[0].clone();
         assert_eq!((first.key.as_str(), first.headers.get("traceparent").map(String::as_str)), ("k", Some("00-1-2-01")));
 
         // Offsets were committed: a restart in the same group sees only new

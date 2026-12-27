@@ -44,7 +44,7 @@ pub(crate) mod code {
 pub(crate) fn kafka_err(what: &str, code: i16) -> Error {
     let c = match code {
         code::UNKNOWN_TOPIC_OR_PARTITION | code::LEADER_NOT_AVAILABLE | code::NOT_LEADER | 7 | 13 | 14..=16 | 19 | 20 => Code::UNAVAILABLE,
-        29 | 30 | 31 => Code::FORBIDDEN,
+        29..=31 => Code::FORBIDDEN,
         _ => Code::INTERNAL,
     };
     let mut e = Error::new(c, format!("kafka: {what}: error code {code}"));

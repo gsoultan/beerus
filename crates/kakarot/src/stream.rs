@@ -463,7 +463,7 @@ mod tests {
         kinetio::block_on(async {
             let mw = Middleware::new(async |ctx: Ctx, _: Op, next: Next| next.run(ctx).await);
             let sum = ClientStream::new(async |_: Ctx, m: Messages<i32>| Ok(m.collect().await?.iter().sum::<i32>()));
-            let sum = wrap_client_stream(Op::new("s", "m"), sum, &[mw.clone()]);
+            let sum = wrap_client_stream(Op::new("s", "m"), sum, std::slice::from_ref(&mw));
             assert_eq!(sum.call(Ctx::background(), Messages::iter(vec![1, 2, 3])).await.ok(), Some(6));
 
             let got = Rc::new(RefCell::new(Vec::new()));

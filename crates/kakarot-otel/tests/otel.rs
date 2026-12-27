@@ -68,7 +68,7 @@ fn span_and_metric_per_call() {
         let results = std::rc::Rc::new(std::cell::RefCell::new(vec![Err(Error::internal_msg("db down")), Err(Error::not_found("order", "1")), Ok(1)]));
         let r = results.clone();
         let e: Endpoint<i32, i32> = Endpoint::new(async move |_ctx: Ctx, _req: i32| r.borrow_mut().pop().unwrap());
-        let e = wrap(Op::new("order", "Get").on("http"), e, &[mw.clone()]);
+        let e = wrap(Op::new("order", "Get").on("http"), e, std::slice::from_ref(&mw));
         for _ in 0..3 {
             let _ = e.call(Ctx::background(), 0).await;
         }

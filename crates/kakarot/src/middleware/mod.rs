@@ -232,7 +232,7 @@ mod tests {
         kinetio::block_on(async {
             use probe::{PassThrough as _, Probe, Validating as _};
             let ep = Endpoint::new(async |_: Ctx, t: Title| Ok(t.0));
-            let checked = (&Probe::<Title, String>::new()).wrap(ep);
+            let checked = Probe::<Title, String>::new().wrap(ep);
             let e = checked.call(Ctx::background(), Title(String::new())).await.err();
             assert!(e.is_some_and(|e| e.fields.contains_key("title")));
             let plain = Endpoint::new(async |_: Ctx, n: i32| Ok(n));

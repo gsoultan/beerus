@@ -281,7 +281,8 @@ impl TestServer {
     /// When the server failed.
     pub async fn stop(&self) {
         let _ = self.server.shutdown(Ctx::background().with_timeout(Duration::from_secs(10))).await;
-        if let Some(task) = self.task.borrow_mut().take() {
+        let task = self.task.borrow_mut().take();
+        if let Some(task) = task {
             task.await.expect("server task").expect("server");
         }
     }

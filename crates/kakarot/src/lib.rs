@@ -1,5 +1,12 @@
-//! kakarot: a layered, type-safe service framework.
-#![allow(missing_docs)]
+//! kakarot: a layered, type-safe service framework on kinetio.
+//!
+//! Every operation is an [`Endpoint`] or a typed stream; shared
+//! [`Middleware`] wraps them without seeing the request; the
+//! [`service`] macro binds one service trait to HTTP ([`httpx`]), gRPC
+//! ([`grpcx`]), WebSocket ([`wsx`]) and queue consumers ([`queue`]); an
+//! [`App`] runs the servers and stops them gracefully, one per core with
+//! [`serve`]. See the repository's README for the layers and the
+//! examples.
 extern crate self as kakarot;
 
 pub use kakarot_macros::{service, HttpRequest, Schema};

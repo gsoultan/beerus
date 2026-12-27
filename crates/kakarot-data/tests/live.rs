@@ -127,7 +127,7 @@ fn outbox_relays_committed_events() {
         let serving = Serving::start(servers);
         eventually(Duration::from_secs(5), "events delivered", || got.borrow().len() == 2).await;
         serving.stop().await;
-        let got = got.borrow();
+        let got = got.borrow().clone();
         assert_eq!(got[0].0, Placed { id: "o-1".into(), total: 42 });
         assert_eq!(got[1].0.id, "o-2");
         assert_eq!(got[0].1.key, "o-1");

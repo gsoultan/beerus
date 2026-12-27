@@ -353,7 +353,8 @@ impl Conn {
 
     /// Tell the server goodbye.
     pub async fn close(self) {
-        if let Some(mut w) = self.wire.borrow_mut().take() {
+        let wire = self.wire.borrow_mut().take();
+        if let Some(mut w) = wire {
             w.msg(b'X', |_| {});
             let _ = w.flush().await;
         }
