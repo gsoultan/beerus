@@ -1,6 +1,7 @@
 //! kakarot: a layered, type-safe service framework.
 #![allow(missing_docs)]
 pub mod app;
+pub mod auth;
 pub mod ctx;
 pub mod encoding;
 pub mod endpoint;
@@ -10,8 +11,12 @@ pub mod job;
 pub mod log;
 pub mod middleware;
 pub mod page;
+mod pipe;
+pub mod queue;
 pub mod schema;
 pub mod stream;
+pub mod testkit;
+pub mod wsx;
 pub use app::{serve, serve_until, App, Lifecycle, Running, Server, Stop};
 pub use ctx::{Cancel, Ctx};
 pub use endpoint::{chain, decorate, within, wrap, BoxFuture, Endpoint, Middleware, Next, Op, TxManager, TypedMiddleware, Usecase};
