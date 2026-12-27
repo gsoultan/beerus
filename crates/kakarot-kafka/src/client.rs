@@ -79,6 +79,7 @@ pub(crate) struct Settings {
     pub client_id: String,
     pub tls: Option<TlsConfig>,
     pub sasl: Option<Sasl>,
+    pub compression: crate::codec::Compression,
 }
 
 /// One broker; calls to it run one at a time.
@@ -356,7 +357,7 @@ impl Client {
             };
             let node = self.node(meta.leaders[p])?;
             let now = i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(0);
-            let batch = crate::proto::encode_batch(std::slice::from_ref(&rec), now);
+            let batch = crate::proto::encode_batch(std::slice::from_ref(&rec), now, self.settings.compression);
             let mut w = W::default();
             w.nstr(None).i16(-1).i32(10_000).len(1).str(topic).len(1).i32(i32::try_from(p).unwrap_or(0)).bytes(&batch);
             let res = node.call(api::PRODUCE, 3, &w.0, self.timeout).await.and_then(|body| {

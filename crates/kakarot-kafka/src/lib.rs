@@ -21,8 +21,9 @@
 //!
 //! A topic that does not exist yet is created on first use when the
 //! cluster allows that (`auto.create.topics.enable`, Kafka's default).
-//! Records are produced uncompressed and only uncompressed batches can be
-//! consumed. Connections can be encrypted ([`Broker::tls`], with the `tls`
+//! Records are produced uncompressed unless [`Broker::compression`] says
+//! gzip, and batches compressed with gzip, snappy or lz4, as other
+//! clients produce them, are consumed; zstd is not supported. Connections can be encrypted ([`Broker::tls`], with the `tls`
 //! feature) and authenticated with SASL PLAIN or SCRAM ([`Broker::sasl`]).
 
 use std::cell::RefCell;
@@ -35,10 +36,12 @@ use kakarot::{BoxFuture, Code, Ctx, Error, Logger, Result};
 use kinetio::sync::CancellationToken;
 
 mod client;
+mod codec;
 mod group;
 mod proto;
 mod sasl;
 
+pub use codec::Compression;
 pub use sasl::Sasl;
 
 use client::{code, Client, Settings};
@@ -56,6 +59,7 @@ struct Inner {
     client_id: String,
     tls: Option<kakarot::net::TlsConfig>,
     sasl: Option<Sasl>,
+    compression: Compression,
     max_deliver: i32,
     backoff: Duration,
     dead_letter: String,
@@ -106,6 +110,7 @@ impl Broker {
                 client_id: "kakarot".into(),
                 tls: None,
                 sasl: None,
+                compression: Compression::None,
                 max_deliver: 10,
                 backoff: Duration::from_secs(1),
                 dead_letter: String::new(),
@@ -141,6 +146,13 @@ impl Broker {
         update(self, |i| i.sasl = Some(sasl))
     }
 
+    /// Compress produced batches; default none. Consumers read gzip,
+    /// snappy and lz4 batches whatever this says.
+    #[must_use]
+    pub fn compression(self, c: Compression) -> Broker {
+        update(self, |i| i.compression = c)
+    }
+
     /// How often one message is handed to a handler at most; default 10.
     #[must_use]
     pub fn max_deliver(self, n: u32) -> Broker {
@@ -168,7 +180,7 @@ impl Broker {
     }
 
     fn client(&self) -> Client {
-        let settings = Settings { client_id: self.i.client_id.clone(), tls: self.i.tls.clone(), sasl: self.i.sasl.clone() };
+        let settings = Settings { client_id: self.i.client_id.clone(), tls: self.i.tls.clone(), sasl: self.i.sasl.clone(), compression: self.i.compression };
         Client::new(self.i.seeds.clone(), Rc::new(settings))
     }
 
