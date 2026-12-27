@@ -1,5 +1,8 @@
 //! kakarot: a layered, type-safe service framework.
 #![allow(missing_docs)]
+extern crate self as kakarot;
+
+pub use kakarot_macros::{service, HttpRequest, Schema};
 pub mod app;
 pub mod auth;
 pub mod ctx;

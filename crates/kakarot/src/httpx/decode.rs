@@ -295,7 +295,43 @@ pub mod derive {
     //! Helpers for `#[derive(HttpRequest)]`.
     use std::borrow::Cow;
 
-    use super::{HttpInput, ParamField};
+    use super::{FromHttp, HttpInput, Param, ParamField};
+    use crate::error::{Code, Error, Result};
+    use crate::schema::SchemaObject;
+
+    pub use kinetio_http::json;
+
+    /// A malformed body.
+    #[must_use]
+    pub fn json_error(e: json::Error) -> Error {
+        Error::new(Code::INVALID, "malformed JSON body").with_cause(e)
+    }
+
+    /// A body member the type does not have.
+    #[must_use]
+    pub fn unknown_field(name: &str) -> Error {
+        Error::new(Code::INVALID, "malformed JSON body").with_field(name, "unknown field")
+    }
+
+    /// A parameter for OpenAPI.
+    #[must_use]
+    pub fn param(name: &str, location: &'static str, required: bool, schema: SchemaObject) -> Param {
+        Param { name: name.to_owned(), location, required, schema }
+    }
+
+    /// Read a flattened field from the same parameters, collecting its
+    /// field problems.
+    ///
+    /// # Errors
+    /// Its error, when it is not about fields.
+    pub fn flatten<T: FromHttp>(field: &mut T, input: &HttpInput<'_>, problems: &mut Vec<(String, String)>) -> Result<()> {
+        match T::from_http(&input.without_body()) {
+            Ok(v) => *field = v,
+            Err(e) if e.fields.is_empty() => return Err(e),
+            Err(e) => problems.extend(e.fields),
+        }
+        Ok(())
+    }
 
     /// Set `field` from the values and record a problem under `name`.
     pub fn set<F: ParamField>(field: &mut F, values: &[Cow<'_, str>], name: &str, problems: &mut Vec<(String, String)>) {
