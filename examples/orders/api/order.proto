@@ -5,10 +5,10 @@ syntax = "proto3";
 package order;
 
 service OrderService {
-  rpc PlaceOrder(PlaceOrder) returns (Order);
-  rpc GetOrder(GetOrder) returns (Order);
-  rpc ListOrders(ListOrders) returns (OrderPage);
-  rpc ExportOrders(ExportOrders) returns (stream Order);
+  rpc PlaceOrder(.order.PlaceOrder) returns (.order.Order);
+  rpc GetOrder(.order.GetOrder) returns (.order.Order);
+  rpc ListOrders(.order.ListOrders) returns (.order.OrderPage);
+  rpc ExportOrders(.order.ExportOrders) returns (stream .order.Order);
 }
 
 message ExportOrders {

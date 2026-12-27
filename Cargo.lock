@@ -209,6 +209,7 @@ dependencies = [
  "kakarot-macros",
  "kinetio",
  "kinetio-http",
+ "kinetio-http-tls",
 ]
 
 [[package]]
@@ -235,6 +236,7 @@ version = "0.1.0"
 dependencies = [
  "kakarot",
  "kinetio",
+ "kinetio-http-compress",
 ]
 
 [[package]]
@@ -245,6 +247,7 @@ version = "0.1.0"
 name = "kakarot-nats"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "kakarot",
  "kinetio",
  "kinetio-http",

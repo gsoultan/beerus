@@ -10,6 +10,11 @@ repository.workspace = true
 [dependencies]
 kinetio.workspace = true
 kakarot.workspace = true
+kinetio-http-compress = "0.2.3"
+
+[features]
+# Connect over TLS (`Broker::tls`).
+tls = ["kakarot/tls"]
 
 [lints]
 workspace = true

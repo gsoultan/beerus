@@ -84,3 +84,82 @@ fn produces_consumes_retries_and_dead_letters() {
         assert_eq!(d.headers.get(ERROR_HEADER).map(String::as_str), Some("internal: cannot handle"));
     });
 }
+
+/// `KAFKA_SECURE` is `ssl,sasl_ssl,sasl_plaintext` listeners of one cluster
+/// (`host:port` each), with certificates from the CA in `KAFKA_TLS_CA`, a
+/// PLAIN user `plainu`/`plainpw` and a SCRAM user `scramu`/`scrampw`.
+#[cfg(feature = "tls")]
+#[test]
+fn tls_and_sasl() {
+    use kakarot_kafka::Sasl;
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let (Some(listeners), Some(ca)) = (var("KAFKA_SECURE"), var("KAFKA_TLS_CA")) else { return };
+    let [ssl, sasl_ssl, sasl_plain] = listeners.split(',').collect::<Vec<_>>()[..] else { panic!("KAFKA_SECURE needs three listeners") };
+    let roots = kakarot::net::TlsConfig::with_roots_pem(&std::fs::read_to_string(ca).unwrap()).unwrap();
+    kinetio::block_on(async move {
+        let brokers = [
+            ("tls", Broker::new(&[ssl]).unwrap().tls(roots.clone())),
+            ("plain over tls", Broker::new(&[sasl_ssl]).unwrap().tls(roots.clone()).sasl(Sasl::plain("plainu", "plainpw"))),
+            ("scram-256 over tls", Broker::new(&[sasl_ssl]).unwrap().tls(roots.clone()).sasl(Sasl::scram_sha256("scramu", "scrampw"))),
+            ("scram-512", Broker::new(&[sasl_plain]).unwrap().sasl(Sasl::scram_sha512("scramu", "scrampw"))),
+        ];
+        for (what, broker) in brokers {
+            let broker = broker.group(&format!("g{}", kakarot::encoding::random_u64() % 1_000_000));
+            let topic = format!("kt-secure-{}", kakarot::encoding::random_u64() % 1_000_000);
+            let seen: Seen = Rc::default();
+            let serving = Serving::start(vec![consumer(&broker, &topic, &seen)]);
+            let msg = Message { id: "1".into(), topic: topic.clone(), key: "k".into(), payload: what.as_bytes().to_vec(), ..Message::default() };
+            // The topic may still be being created.
+            let mut published = false;
+            for _ in 0..20 {
+                if broker.publish(Ctx::background(), msg.clone()).await.is_ok() {
+                    published = true;
+                    break;
+                }
+                kinetio::time::sleep(Duration::from_millis(250)).await;
+            }
+            assert!(published, "{what}: publish");
+            eventually(Duration::from_secs(30), what, || !seen.borrow().is_empty()).await;
+            serving.stop().await;
+            let first = seen.borrow()[0].payload.clone();
+            assert_eq!(first, what.as_bytes());
+        }
+        // A wrong password, a mechanism the listener lacks, and a server
+        // whose certificate the system's roots do not trust.
+        let topic = ["kt-secure-refused"];
+        let wrong = Broker::new(&[sasl_plain]).unwrap().sasl(Sasl::scram_sha256("scramu", "nope"));
+        let e = wrong.publish(Ctx::background(), Message { topic: topic[0].into(), ..Message::default() }).await.unwrap_err();
+        assert_eq!(e.code, Code::UNAUTHORIZED, "{e}");
+        let untrusted = Broker::new(&[ssl]).unwrap().tls(kakarot::net::TlsConfig::system().unwrap());
+        let e = untrusted.publish(Ctx::background(), Message { topic: topic[0].into(), ..Message::default() }).await.unwrap_err();
+        assert!(e.to_string().contains("certificate"), "{e}");
+    });
+}
+
+/// `KAFKA_COMPRESSED` names topics another client wrote two records to,
+/// compressed (the Java console producer with `--compression-codec gzip`,
+/// `snappy` or `lz4`): each is read back. Batches this client compresses
+/// with gzip are read back too.
+#[test]
+fn reads_compressed_batches() {
+    let Some(brokers) = std::env::var("KAFKA_BROKERS").ok().filter(|v| !v.is_empty()) else { return };
+    let topics: Vec<String> = std::env::var("KAFKA_COMPRESSED").unwrap_or_default().split(',').filter(|t| !t.is_empty()).map(str::to_owned).collect();
+    kinetio::block_on(async move {
+        let own = format!("kt-gzip-{}", kakarot::encoding::random_u64() % 1_000_000);
+        let producer = Broker::new(&[&brokers]).unwrap().compression(kakarot_kafka::Compression::Gzip);
+        for (i, body) in ["one", "two"].iter().enumerate() {
+            let m = Message { id: i.to_string(), topic: own.clone(), key: "k".into(), payload: body.as_bytes().to_vec(), ..Message::default() };
+            producer.publish(Ctx::background(), m).await.unwrap();
+        }
+        for topic in topics.iter().chain([&own]) {
+            let broker = Broker::new(&[&brokers]).unwrap().group(&format!("zc{}", kakarot::encoding::random_u64() % 1_000_000));
+            let seen: Seen = Rc::default();
+            let serving = Serving::start(vec![consumer(&broker, topic, &seen)]);
+            eventually(Duration::from_secs(20), topic, || seen.borrow().len() >= 2).await;
+            serving.stop().await;
+            let got: Vec<String> = seen.borrow().iter().map(|m| String::from_utf8(m.payload.clone()).unwrap()).collect();
+            assert_eq!(got.len(), 2, "{topic}: {got:?}");
+            assert!(got.iter().all(|v| v.ends_with("one") || v.ends_with("two")), "{topic}: {got:?}");
+        }
+    });
+}

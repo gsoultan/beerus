@@ -48,6 +48,22 @@ struct Inner {
     wait: Duration,
     logger: Logger,
     http: Client,
+    api: Option<Rc<dyn Api>>,
+}
+
+/// The SQS JSON protocol, one action at a time: what the broker sends,
+/// given the queue URL, the action (`SendMessage`, `ReceiveMessage`,
+/// `DeleteMessage`, `ChangeMessageVisibility`) and its request, and the
+/// response body. The broker's own client signs with SigV4; set another
+/// with [`Broker::api`] to go through your own client, credentials that
+/// refresh, or a fake in tests, as Go's `sqsx.API` does.
+pub trait Api {
+    /// Perform `action` on the queue at `queue_url`.
+    ///
+    /// # Errors
+    /// `NOT_FOUND` for a missing queue, `UNAUTHORIZED` for refused
+    /// credentials, `UNAVAILABLE` for anything worth retrying.
+    fn call<'a>(&'a self, queue_url: &'a str, action: &'a str, request: &'a Value) -> BoxFuture<'a, Result<Value>>;
 }
 
 /// Publishes to and consumes from SQS queues. Cheap to clone. One per core.
@@ -110,6 +126,7 @@ impl Broker {
                 wait: Duration::from_secs(20),
                 logger: Logger::default(),
                 http: Client::builder().timeout(Duration::from_secs(40)).build(),
+                api: None,
             }),
         }
     }
@@ -147,12 +164,21 @@ impl Broker {
         update(self, |i| i.logger = l)
     }
 
+    /// Send every action through `api` instead of the built-in client.
+    #[must_use]
+    pub fn api(self, api: impl Api + 'static) -> Broker {
+        update(self, |i| i.api = Some(Rc::new(api)))
+    }
+
     fn url(&self, topic: &str) -> Result<&str> {
         self.i.queues.get(topic).map(String::as_str).ok_or_else(|| Error::new(Code::INVALID, format!("sqs: no queue for topic {topic}")))
     }
 
     /// Call SQS action `action` for the queue at `queue_url`.
     async fn call(&self, queue_url: &str, action: &str, body: &Value) -> Result<Value> {
+        if let Some(api) = &self.i.api {
+            return api.call(queue_url, action, body).await;
+        }
         let (endpoint, host) = split_url(queue_url).ok_or_else(|| Error::new(Code::INVALID, format!("sqs: bad queue URL {queue_url}")))?;
         let region = self.i.region.clone().or_else(|| region_of(host)).unwrap_or_else(|| "us-east-1".into());
         let payload = json::to_vec(body);

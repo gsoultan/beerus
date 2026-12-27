@@ -25,13 +25,54 @@ pub struct Ref {
     pub line: usize,
 }
 
+/// What a `#[proto(...)]` attribute says: a field number, flags such as
+/// `sint` or `oneof`, and options such as `json = "..."`.
+#[derive(Clone, Default)]
+pub struct ProtoAttr {
+    /// The field number.
+    pub tag: Option<u32>,
+    /// `sint`, `fixed`, `key_sint`, `key_fixed`, `oneof`.
+    pub flags: Vec<String>,
+    /// `json`, `name`, `wkt`.
+    pub options: BTreeMap<String, String>,
+}
+
+impl ProtoAttr {
+    /// Whether `flag` is set.
+    pub fn has(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+}
+
+/// A protobuf field of a struct.
+#[derive(Clone)]
+pub struct Field {
+    /// The Rust name.
+    pub name: String,
+    /// Its type.
+    pub ty: syn::Type,
+    /// Its `#[proto]`.
+    pub attr: ProtoAttr,
+}
+
 /// A struct and its protobuf fields.
 pub struct Struct {
-    /// Its fields: tag, name, type.
-    pub fields: Vec<(u32, String, syn::Type)>,
+    /// Its fields, in source order.
+    pub fields: Vec<Field>,
     /// Whether any field has a `#[proto]` attribute, or the struct has
     /// none at all.
     pub tagged: bool,
+    /// The struct's own `#[proto(name = ..., wkt = ...)]`.
+    pub attr: ProtoAttr,
+}
+
+/// An enum that derives `Enumeration` or `Oneof`.
+pub enum Enum {
+    /// Values: the `.proto` name and the number.
+    Enumeration(Vec<(String, i64)>),
+    /// Members: the `.proto` name, the field number, the type and its
+    /// `#[proto]`.
+    Oneof(Vec<(String, u32, syn::Type, ProtoAttr)>),
 }
 
 /// What kind of call a service method is.
@@ -177,8 +218,89 @@ fn all_items(file: &syn::File) -> Vec<&syn::Item> {
     out
 }
 
-fn proto_tag(attrs: &[syn::Attribute]) -> Option<u32> {
-    attrs.iter().filter(|a| a.path().is_ident("proto")).find_map(|a| a.parse_args::<syn::LitInt>().ok()?.base10_parse().ok())
+/// The `#[proto(...)]` among `attrs`, if there is one.
+pub fn proto_attr(attrs: &[syn::Attribute]) -> Option<ProtoAttr> {
+    use syn::punctuated::Punctuated;
+    let a = attrs.iter().find(|a| a.path().is_ident("proto"))?;
+    let mut out = ProtoAttr::default();
+    let args = a.parse_args_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated).ok()?;
+    for e in args {
+        match e {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(i), .. }) => out.tag = i.base10_parse().ok(),
+            syn::Expr::Path(p) => out.flags.extend(p.path.get_ident().map(ToString::to_string)),
+            syn::Expr::Assign(a) => {
+                let (syn::Expr::Path(k), syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(v), .. })) = (&*a.left, &*a.right) else { continue };
+                if let Some(k) = k.path.get_ident() {
+                    out.options.insert(k.to_string(), v.value());
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+fn derives(attrs: &[syn::Attribute], what: &str) -> bool {
+    use syn::punctuated::Punctuated;
+    attrs.iter().filter(|a| a.path().is_ident("derive")).any(|a| {
+        a.parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
+            .is_ok_and(|ps| ps.iter().any(|p| p.segments.last().is_some_and(|s| s.ident == what)))
+    })
+}
+
+/// `InProgress` as `in_progress`, as kinetio-http names enum values and
+/// oneof members.
+pub fn snake(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The `Enumeration` and `Oneof` enums of every file, by name.
+pub fn enums(srcs: &[Source]) -> BTreeMap<String, Enum> {
+    let mut out = BTreeMap::new();
+    for s in srcs {
+        for it in all_items(&s.file) {
+            let syn::Item::Enum(e) = it else { continue };
+            let name = e.ident.to_string();
+            if derives(&e.attrs, "Enumeration") {
+                let values = e
+                    .variants
+                    .iter()
+                    .filter_map(|v| {
+                        let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. }) = &v.discriminant.as_ref()?.1 else { return None };
+                        let ident = v.ident.to_string();
+                        let proto = proto_attr(&v.attrs).and_then(|a| a.options.get("name").cloned()).unwrap_or_else(|| snake(ident.trim_start_matches("r#")).to_ascii_uppercase());
+                        Some((proto, n.base10_parse().ok()?))
+                    })
+                    .collect();
+                out.insert(name, Enum::Enumeration(values));
+            } else if derives(&e.attrs, "Oneof") {
+                let members = e
+                    .variants
+                    .iter()
+                    .filter_map(|v| {
+                        let attr = proto_attr(&v.attrs)?;
+                        let ty = v.fields.iter().next()?.ty.clone();
+                        let ident = v.ident.to_string();
+                        let proto = attr.options.get("name").cloned().unwrap_or_else(|| snake(ident.trim_start_matches("r#")));
+                        Some((proto, attr.tag?, ty, attr))
+                    })
+                    .collect();
+                out.insert(name, Enum::Oneof(members));
+            }
+        }
+    }
+    out
 }
 
 /// The structs of every file, by name.
@@ -191,11 +313,12 @@ pub fn structs(srcs: &[Source]) -> BTreeMap<String, Struct> {
             let mut any = false;
             for f in &st.fields {
                 any = true;
-                if let (Some(tag), Some(name)) = (proto_tag(&f.attrs), &f.ident) {
-                    fields.push((tag, name.to_string().trim_start_matches("r#").to_owned(), f.ty.clone()));
+                if let (Some(attr), Some(name)) = (proto_attr(&f.attrs), &f.ident) {
+                    if attr.tag.is_some() || attr.has("oneof") {
+                        fields.push(Field { name: name.to_string().trim_start_matches("r#").to_owned(), ty: f.ty.clone(), attr });
+                    }
                 }
             }
-            fields.sort_by_key(|f| f.0);
             let tagged = !fields.is_empty() || !any;
             // Names repeat across layers (a usecase called after its input
             // type): the one with protobuf tags is the message.
@@ -203,7 +326,7 @@ pub fn structs(srcs: &[Source]) -> BTreeMap<String, Struct> {
             if out.get(&name).is_some_and(|s: &Struct| !s.fields.is_empty() || (s.tagged && !tagged)) {
                 continue;
             }
-            out.insert(name, Struct { fields, tagged });
+            out.insert(name, Struct { fields, tagged, attr: proto_attr(&st.attrs).unwrap_or_default() });
         }
     }
     out

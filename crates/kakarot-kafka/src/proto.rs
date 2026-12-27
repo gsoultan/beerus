@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::codec::Compression;
+
 /// A malformed response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Malformed(pub &'static str);
@@ -234,11 +236,11 @@ pub struct Record {
     pub headers: Vec<(String, Vec<u8>)>,
 }
 
-/// A record batch (v2) holding `records`, uncompressed.
+/// A record batch (v2) holding `records`, compressed as `compression`.
 #[must_use]
-pub fn encode_batch(records: &[Record], now_ms: i64) -> Vec<u8> {
+pub fn encode_batch(records: &[Record], now_ms: i64, compression: Compression) -> Vec<u8> {
     let mut body = W::default();
-    body.i16(0) // attributes: no compression, create time
+    body.i16(compression.attribute()) // attributes: the codec, create time
         .i32(i32::try_from(records.len().saturating_sub(1)).unwrap_or(0))
         .i64(now_ms)
         .i64(now_ms)
@@ -246,15 +248,17 @@ pub fn encode_batch(records: &[Record], now_ms: i64) -> Vec<u8> {
         .i16(-1) // producer epoch
         .i32(-1) // base sequence
         .len(records.len());
+    let mut recs = W::default();
     for (i, r) in records.iter().enumerate() {
         let mut rec = W::default();
         rec.i8(0).varint(0).varint(i64::try_from(i).unwrap_or(0)).vbytes(r.key.as_deref()).vbytes(Some(&r.value)).varint(i64::try_from(r.headers.len()).unwrap_or(0));
         for (k, v) in &r.headers {
             rec.vbytes(Some(k.as_bytes())).vbytes(Some(v));
         }
-        body.varint(i64::try_from(rec.0.len()).unwrap_or(0));
-        body.0.extend_from_slice(&rec.0);
+        recs.varint(i64::try_from(rec.0.len()).unwrap_or(0));
+        recs.0.extend_from_slice(&rec.0);
     }
+    body.0.extend_from_slice(&compression.compress(recs.0));
     let crc = crc32c(&body.0);
     let mut out = W::default();
     out.i64(0) // base offset
@@ -271,7 +275,7 @@ pub fn encode_batch(records: &[Record], now_ms: i64) -> Vec<u8> {
 /// for the next fetch.
 ///
 /// # Errors
-/// A malformed or compressed batch.
+/// A malformed batch, or one compressed with zstd.
 pub fn decode_batches(mut set: &[u8], from: i64) -> Result<(Vec<Record>, i64), Malformed> {
     let mut out = Vec::new();
     let mut next = from;
@@ -300,8 +304,10 @@ pub fn decode_batches(mut set: &[u8], from: i64) -> Result<(Vec<Record>, i64), M
         if attrs & 0x20 != 0 {
             continue; // a transaction marker
         }
+        let inflated;
         if attrs & 0x7 != 0 {
-            return Err(Malformed("compressed record batches are not supported; produce uncompressed"));
+            inflated = crate::codec::decompress(attrs & 0x7, b.0)?;
+            b = R(&inflated);
         }
         for _ in 0..count {
             let n = usize::try_from(b.varint()?).map_err(|_| Malformed("record length"))?;
@@ -345,7 +351,7 @@ mod tests {
             Record { offset: 0, key: Some(b"k".to_vec()), value: b"v1".to_vec(), headers: vec![("h".into(), b"x".to_vec())] },
             Record { offset: 1, key: None, value: b"v2".to_vec(), headers: vec![] },
         ];
-        let mut b = encode_batch(&recs, 1);
+        let mut b = encode_batch(&recs, 1, Compression::None);
         b[..8].copy_from_slice(&10i64.to_be_bytes()); // as the broker assigns
         let (got, next) = decode_batches(&b, 11).unwrap();
         assert_eq!(next, 12);
@@ -353,6 +359,9 @@ mod tests {
         assert_eq!((got[0].offset, got[0].value.as_slice()), (11, b"v2".as_slice()));
         let (got, _) = decode_batches(&b[..b.len() - 1], 0).unwrap();
         assert!(got.is_empty());
+        let z = encode_batch(&recs, 1, Compression::Gzip);
+        let (got, next) = decode_batches(&z, 0).unwrap();
+        assert_eq!((got.len(), next, got[0].headers[0].1.as_slice()), (2, 2, b"x".as_slice()));
         let mut w = W::default();
         w.varint(-1).varint(300).varint(i64::MIN);
         let mut r = R(&w.0);

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use kakarot::encoding::{base64_decode, base64_encode, hex, hmac_sha256, random_bytes, sha256};
-use kinetio::net::TcpStream;
+use kakarot::net::{Conn as Net, TlsConfig};
 use kinetio::sync::Semaphore;
 
 use crate::config::Config;
@@ -16,7 +16,7 @@ use crate::types::ToSql;
 /// The transport and its buffers; taken out of the connection for the
 /// length of an exchange, so an exchange cut short leaves none behind.
 struct Wire {
-    stream: TcpStream,
+    stream: Net,
     rbuf: Vec<u8>,
     pos: usize,
     out: Vec<u8>,
@@ -179,6 +179,44 @@ impl fmt::Debug for Conn {
     }
 }
 
+/// Ask for TLS as `sslmode` says, before the startup message.
+async fn secure(net: Net, cfg: &Config) -> Result<Net> {
+    use crate::config::SslMode;
+    let wanted = match cfg.ssl_mode {
+        SslMode::Disable | SslMode::Allow => false,
+        SslMode::Prefer => cfg!(feature = "tls"),
+        _ => true,
+    };
+    if !wanted {
+        return Ok(net);
+    }
+    let tls = tls_config(cfg)?;
+    // SSLRequest: length 8, code 80877103.
+    let (r, _) = net.write_all(vec![0, 0, 0, 8, 4, 210, 22, 47]).await;
+    r?;
+    let (r, answer) = net.read(Vec::with_capacity(1)).await;
+    r?;
+    match answer.first() {
+        Some(b'S') if answer.len() == 1 => Ok(net.start_tls(&tls, &cfg.host).await?),
+        Some(b'N') if !cfg.ssl_mode.required() => Ok(net),
+        Some(b'N') => Err(PgError::new(Kind::Io, "the server does not offer TLS, and sslmode requires it")),
+        _ => Err(PgError::new(Kind::Protocol, "unexpected answer to SSLRequest")),
+    }
+}
+
+fn tls_config(cfg: &Config) -> Result<TlsConfig> {
+    use crate::config::SslMode;
+    let tls = match (&cfg.ssl_root_cert, cfg.ssl_mode) {
+        (Some(path), _) => {
+            let pem = std::fs::read_to_string(path).map_err(|e| PgError::new(Kind::Config, format!("sslrootcert {path}: {e}")))?;
+            TlsConfig::with_roots_pem(&pem)
+        }
+        (None, SslMode::VerifyCa | SslMode::VerifyFull) => TlsConfig::system(),
+        (None, _) => TlsConfig::unverified(),
+    };
+    tls.map_err(|e| PgError::new(Kind::Config, format!("TLS: {e}")))
+}
+
 impl Conn {
     /// Connect and authenticate.
     ///
@@ -186,8 +224,7 @@ impl Conn {
     /// The network's, the server's, or an unsupported authentication method.
     pub async fn connect(cfg: &Config) -> Result<Conn> {
         let open = async {
-            let stream = TcpStream::connect_host(&cfg.host, cfg.port).await?;
-            let _ = stream.set_nodelay(true);
+            let stream = secure(Net::connect(&cfg.host, cfg.port).await?, cfg).await?;
             let mut w = Wire { stream, rbuf: Vec::with_capacity(16 * 1024), pos: 0, out: Vec::with_capacity(4096) };
             let pid = startup(&mut w, cfg).await?;
             Ok::<_, PgError>((w, pid))

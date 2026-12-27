@@ -153,6 +153,20 @@ pub fn headers(ctx: &Ctx) -> BTreeMap<String, String> {
     out
 }
 
+/// `req` carrying the trace context of `ctx`, for HTTP calls this service
+/// makes to others, as Go's `otelx.Inject` does.
+///
+/// ```no_run
+/// # async fn f(ctx: kakarot::Ctx) {
+/// let client = kinetio_http::client::Client::new();
+/// let req = kakarot_otel::inject(&ctx, client.get("http://billing/invoices"));
+/// let _resp = req.send().await;
+/// # }
+/// ```
+pub fn inject(ctx: &Ctx, req: kinetio_http::client::RequestBuilder) -> kinetio_http::client::RequestBuilder {
+    headers(ctx).iter().fold(req, |req, (k, v)| req.header(k, v))
+}
+
 /// [`headers`] as a list, the shape gRPC clients take
 /// (`grpcx::Client::inject`).
 #[must_use]

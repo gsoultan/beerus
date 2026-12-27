@@ -6,8 +6,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use kakarot::{Code, Error, Result};
-use kinetio::net::TcpStream;
+use kakarot::net::{Conn as Net, TlsConfig};
 use kinetio::sync::{mpsc, oneshot, Semaphore};
+use kinetio_http::json;
 
 /// A message received.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,8 +27,9 @@ pub struct Msg {
     pub payload: Vec<u8>,
 }
 
-/// Where and how to connect, from `nats://[user:pass@|token@]host[:port]`.
-#[derive(Clone, PartialEq, Eq)]
+/// Where and how to connect, from `nats://[user:pass@|token@]host[:port]`
+/// or `tls://...`.
+#[derive(Clone)]
 pub struct Options {
     /// `host:port`.
     pub addr: (String, u16),
@@ -37,6 +39,15 @@ pub struct Options {
     pub token: Option<String>,
     /// A name for the server's monitoring.
     pub name: String,
+    /// Encrypt with these roots. `tls://` URLs set the system's; a server
+    /// that requires TLS gets the system's too when this is unset.
+    pub tls: Option<TlsConfig>,
+    /// An nkey to sign the server's nonce with, with the `nkeys` feature.
+    #[cfg(feature = "nkeys")]
+    pub nkey: Option<Rc<crate::nkey::KeyPair>>,
+    /// The user JWT sent with the signature, from a `.creds` file.
+    #[cfg(feature = "nkeys")]
+    pub jwt: Option<String>,
 }
 
 impl std::fmt::Debug for Options {
@@ -52,7 +63,10 @@ impl Options {
     /// `INVALID` for a malformed URL.
     pub fn parse(url: &str) -> Result<Options> {
         let bad = || Error::new(Code::INVALID, "nats URL must look like nats://[user:pass@]host[:port]");
-        let rest = url.strip_prefix("nats://").unwrap_or(url);
+        let (tls, rest) = match url.strip_prefix("tls://") {
+            Some(rest) => (Some(TlsConfig::system().map_err(|e| Error::new(Code::INVALID, format!("nats: {e}")))?), rest),
+            None => (None, url.strip_prefix("nats://").unwrap_or(url)),
+        };
         let rest = rest.split('/').next().unwrap_or("");
         let (auth, hostport) = match rest.rsplit_once('@') {
             Some((a, h)) => (Some(a), h),
@@ -72,12 +86,22 @@ impl Options {
             Some(None) => token = auth.map(dec).transpose()?,
             None => {}
         }
-        Ok(Options { addr: (host, port), user, token, name: "kakarot".into() })
+        Ok(Options {
+            addr: (host, port),
+            user,
+            token,
+            name: "kakarot".into(),
+            tls,
+            #[cfg(feature = "nkeys")]
+            nkey: None,
+            #[cfg(feature = "nkeys")]
+            jwt: None,
+        })
     }
 }
 
 struct Shared {
-    stream: Rc<TcpStream>,
+    stream: Rc<Net>,
     write: Semaphore,
     subs: RefCell<HashMap<u64, mpsc::Sender<Msg>>>,
     pending: RefCell<HashMap<String, oneshot::Sender<Msg>>>,
@@ -149,18 +173,26 @@ impl Conn {
     /// it refuses the credentials.
     pub async fn connect(o: &Options) -> Result<Conn> {
         let open = async {
-            let stream = TcpStream::connect_host(&o.addr.0, o.addr.1).await.map_err(io)?;
-            let _ = stream.set_nodelay(true);
-            let stream = Rc::new(stream);
+            let mut stream = Net::connect(&o.addr.0, o.addr.1).await.map_err(io)?;
             let mut buf = Vec::with_capacity(32 * 1024);
             let mut pos = 0;
             let info = read_line(&stream, &mut buf, &mut pos).await?;
-            if !info.starts_with("INFO ") {
-                return Err(unavailable("nats: expected INFO"));
+            let info: json::Value = info.strip_prefix("INFO ").and_then(|i| json::from_str(i).ok()).ok_or_else(|| unavailable("nats: expected INFO"))?;
+            let flag = |k: &str| info.get(k).and_then(json::Value::as_bool).unwrap_or(false);
+            let tls = match &o.tls {
+                Some(t) => Some(t.clone()),
+                None if flag("tls_required") => Some(TlsConfig::system().map_err(|e| unavailable(format!("nats: the server requires TLS: {e}")))?),
+                None => None,
+            };
+            if let Some(t) = tls {
+                if !flag("tls_required") && !flag("tls_available") {
+                    return Err(unavailable("nats: TLS was asked for, and the server does not offer it"));
+                }
+                stream = stream.start_tls(&t, &o.addr.0).await.map_err(io)?;
+                buf.clear();
+                pos = 0;
             }
-            if info.contains("\"tls_required\":true") {
-                return Err(unavailable("nats: the server requires TLS, which this client does not speak"));
-            }
+            let stream = Rc::new(stream);
             let mut connect = json_obj(&[("verbose", "false"), ("pedantic", "false"), ("headers", "true"), ("no_responders", "true"), ("protocol", "1")]);
             connect.str("lang", "rust").str("version", env!("CARGO_PKG_VERSION")).str("name", &o.name);
             if let Some((u, p)) = &o.user {
@@ -168,6 +200,15 @@ impl Conn {
             }
             if let Some(t) = &o.token {
                 connect.str("auth_token", t);
+            }
+            #[cfg(feature = "nkeys")]
+            if let Some(k) = &o.nkey {
+                let nonce = info.get("nonce").and_then(json::Value::as_str).unwrap_or("");
+                connect.str("sig", &k.sign(nonce.as_bytes()));
+                match &o.jwt {
+                    Some(jwt) => connect.str("jwt", jwt),
+                    None => connect.str("nkey", &k.public_key()),
+                };
             }
             let hello = format!("CONNECT {}\r\nPING\r\n", connect.finish());
             let (r, _) = stream.write_all(hello.into_bytes()).await;
@@ -232,7 +273,7 @@ impl Conn {
     pub async fn close(&self) {
         if !self.is_closed() {
             self.shut("closed".into());
-            let _ = self.s.stream.shutdown(std::net::Shutdown::Both);
+            self.s.stream.shutdown();
         }
     }
 
@@ -402,7 +443,7 @@ fn parse_headers(raw: &[u8], m: &mut Msg) {
     }
 }
 
-async fn fill(stream: &TcpStream, buf: &mut Vec<u8>, pos: &mut usize) -> Result<()> {
+async fn fill(stream: &Net, buf: &mut Vec<u8>, pos: &mut usize) -> Result<()> {
     if *pos > 0 && *pos == buf.len() {
         buf.clear();
         *pos = 0;
@@ -420,7 +461,7 @@ async fn fill(stream: &TcpStream, buf: &mut Vec<u8>, pos: &mut usize) -> Result<
     }
 }
 
-async fn read_line(stream: &TcpStream, buf: &mut Vec<u8>, pos: &mut usize) -> Result<String> {
+async fn read_line(stream: &Net, buf: &mut Vec<u8>, pos: &mut usize) -> Result<String> {
     loop {
         if let Some(i) = buf[*pos..].windows(2).position(|w| w == b"\r\n") {
             let line = String::from_utf8_lossy(&buf[*pos..*pos + i]).into_owned();

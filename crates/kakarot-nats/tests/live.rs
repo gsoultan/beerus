@@ -65,3 +65,49 @@ fn publishes_and_consumes_with_redelivery() {
         assert!(Broker::new(&url, "x.y").is_err());
     });
 }
+
+/// `NATS_TLS_URL` (`tls://localhost:port`) is a server that requires TLS,
+/// with a certificate from the CA in `NATS_TLS_CA` and a user whose nkey
+/// seed is `NATS_NKEY_SEED`.
+#[cfg(all(feature = "tls", feature = "nkeys"))]
+#[test]
+fn tls_and_nkeys() {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let (Some(url), Some(ca), Some(seed)) = (var("NATS_TLS_URL"), var("NATS_TLS_CA"), var("NATS_NKEY_SEED")) else { return };
+    let roots = kakarot::net::TlsConfig::with_roots_pem(&std::fs::read_to_string(ca).unwrap()).unwrap();
+    kinetio::block_on(async move {
+        let stream = format!("KTLS{}", kakarot::encoding::random_u64() % 1_000_000);
+        let broker = Broker::new(&url, &stream).unwrap().subjects(&[&format!("{stream}.>")]).group("tls").tls(roots.clone()).nkey(&seed).unwrap();
+        let topic = format!("{stream}.ping");
+        let got: Rc<RefCell<Vec<String>>> = Rc::default();
+        let sink = got.clone();
+        let consumer = Consumer::new("tls", broker.clone());
+        consumer.handle_raw(
+            &topic,
+            Handler::new(async move |_ctx: Ctx, m: Message| {
+                sink.borrow_mut().push(String::from_utf8(m.payload).unwrap());
+                Ok(())
+            }),
+        );
+        let servers: Vec<Rc<dyn Server>> = vec![Rc::new(consumer)];
+        let serving = Serving::start(servers);
+        let msg = Message { id: "1".into(), topic: topic.clone(), payload: b"over tls".to_vec(), ..Message::default() };
+        broker.publish(Ctx::background(), msg).await.unwrap();
+        eventually(Duration::from_secs(10), "message over TLS", || got.borrow().len() == 1).await;
+        let first = got.borrow()[0].clone();
+        assert_eq!(first, "over tls");
+        serving.stop().await;
+
+        // Another key is refused; so is a server whose certificate the
+        // system's roots do not trust.
+        let other = kakarot_nats::KeyPair::generate().unwrap().seed();
+        let b = Broker::new(&url, &stream).unwrap().tls(roots.clone()).nkey(&other).unwrap();
+        assert_eq!(b.conn().await.unwrap_err().code, Code::UNAUTHORIZED);
+        let b = Broker::new(&url, &stream).unwrap();
+        assert!(b.conn().await.unwrap_err().to_string().contains("certificate"));
+        // User and password work over TLS too.
+        let with_user = url.replacen("tls://", "tls://app:pw@", 1);
+        let b = Broker::new(&with_user, &stream).unwrap().tls(roots);
+        b.conn().await.unwrap();
+    });
+}
