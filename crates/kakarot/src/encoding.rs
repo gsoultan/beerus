@@ -169,12 +169,28 @@ pub fn random_u64() -> u64 {
     h.finish()
 }
 
+/// `n` random bytes from the operating system (`/dev/urandom`), for
+/// secrets such as nonces; falls back to [`random_u64`] where that file
+/// cannot be read.
+#[must_use]
+pub fn random_bytes(n: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut out = vec![0u8; n];
+    let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut out)).is_ok();
+    if !ok {
+        for chunk in out.chunks_mut(8) {
+            let r = random_u64().to_le_bytes();
+            chunk.copy_from_slice(&r[..chunk.len()]);
+        }
+    }
+    out
+}
+
 /// A random UUID (version 4), as text.
 #[must_use]
 pub fn uuid_v4() -> String {
     let mut b = [0u8; 16];
-    b[..8].copy_from_slice(&random_u64().to_le_bytes());
-    b[8..].copy_from_slice(&random_u64().to_le_bytes());
+    b.copy_from_slice(&random_bytes(16));
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h = hex(&b);
