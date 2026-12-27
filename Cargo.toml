@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "examples/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/gsoultan/beerus"
+
+[workspace.dependencies]
+kinetio = "0.3.3"
+kinetio-http = "0.2.3"
+kakarot = { path = "crates/kakarot", version = "0.1.0" }
+kakarot-macros = { path = "crates/kakarot-macros", version = "0.1.0" }
+kakarot-postgres = { path = "crates/kakarot-postgres", version = "0.1.0" }
+kakarot-data = { path = "crates/kakarot-data", version = "0.1.0" }
+kakarot-nats = { path = "crates/kakarot-nats", version = "0.1.0" }
+kakarot-kafka = { path = "crates/kakarot-kafka", version = "0.1.0" }
+kakarot-sqs = { path = "crates/kakarot-sqs", version = "0.1.0" }
+kakarot-otel = { path = "crates/kakarot-otel", version = "0.1.0" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

@@ -1,0 +1,16 @@
+# {{name}}
+
+A notes service on [kakarot](https://github.com/gsoultan/beerus): HTTP and
+gRPC from one service trait, on PostgreSQL. See `AGENTS.md` for the layers.
+
+```console
+$ cargo test                                    # no database needed
+$ DATABASE_URL=postgres://user:pass@localhost/{{crate}} AUTO_MIGRATE=1 cargo run
+$ curl -s -X POST localhost:8080/notes -d '{"title":"hello","body":"world"}'
+$ curl -s 'localhost:8080/notes?limit=10'
+$ curl -s localhost:8080/openapi.json
+$ kakarot proto && kakarot check
+```
+
+HTTP listens on `HTTP_ADDR` (default `0.0.0.0:8080`), gRPC on `GRPC_ADDR`
+(default `0.0.0.0:9090`), one app per core (`WORKERS`, default all).

@@ -1,0 +1,65 @@
+//! The wiring, by hand: one [`App`] per core, each with its own pool and
+//! servers.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use kakarot::httpx::{self, Router};
+use kakarot::middleware::{self, load_shed};
+use kakarot::{grpcx, App, Ctx, Error, Logger, Result};
+use kakarot_data::kakarot_postgres::{Config as PgConfig, Options, Pool};
+use kinetio_http::grpc::Routes;
+use kinetio_http::{Response, StatusCode};
+
+use crate::data::PgNotes;
+use crate::service::{NoteEndpoints, Notes};
+use crate::usecase;
+
+/// What the servers need.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The database.
+    pub database: PgConfig,
+    /// Connections per core.
+    pub max_conns: usize,
+    /// Where HTTP listens.
+    pub http: String,
+    /// Where gRPC listens.
+    pub grpc: String,
+}
+
+/// The endpoints over any repository.
+pub fn endpoints<R: usecase::NoteRepository + 'static>(notes: Rc<R>) -> NoteEndpoints {
+    NoteEndpoints::new(Rc::new(Notes {
+        create: usecase::CreateNote { notes: notes.clone() },
+        get: usecase::GetNote { notes: notes.clone() },
+        list: usecase::ListNotes { notes },
+    }))
+}
+
+/// The HTTP router.
+#[must_use]
+pub fn router(eps: &NoteEndpoints, logger: &Logger) -> Router {
+    let r = Router::new();
+    r.handle_fn("GET /healthz", async |_ctx: Ctx, _req: &kinetio_http::Request<'_>| Response::new(StatusCode::OK));
+    eps.register_http(&r, &[load_shed(512), middleware::default(logger.clone(), Duration::from_secs(5))]);
+    r.serve_openapi("GET /openapi.json", httpx::Info::new("{{name}}", "0.1.0"));
+    r
+}
+
+/// The app for one core.
+///
+/// # Errors
+/// When a listener cannot be bound.
+pub fn build(_core: usize, cfg: &Config) -> Result<App> {
+    let logger = Logger::default();
+    let pool = Pool::new(cfg.database.clone(), Options { max_conns: cfg.max_conns, ..Options::default() });
+    let eps = endpoints(Rc::new(PgNotes { pool: pool.clone() }));
+    let mws = [load_shed(512), middleware::default(logger.clone(), Duration::from_secs(5))];
+    let http = httpx::Server::bind(cfg.http.as_str(), router(&eps, &logger)).map_err(Error::internal)?;
+    let grpc = grpcx::Server::bind(cfg.grpc.as_str(), Routes::new().add_service(eps.grpc(&mws))).map_err(Error::internal)?;
+    Ok(App::new("{{name}}").logger(logger).server(http).server(grpc).on_stop(async move |_ctx: Ctx| {
+        pool.close().await;
+        Ok(())
+    }))
+}

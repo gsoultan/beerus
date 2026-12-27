@@ -1,0 +1,20 @@
+[package]
+name = "kakarot-otel"
+description = "OpenTelemetry tracing and metrics for kakarot: one span and one duration per call, for every transport."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kakarot.workspace = true
+kinetio-http.workspace = true
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
+
+[dev-dependencies]
+kinetio.workspace = true
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "metrics", "experimental_metrics_custom_reader"] }
+
+[lints]
+workspace = true

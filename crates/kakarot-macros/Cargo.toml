@@ -1,0 +1,14 @@
+[package]
+name = "kakarot-macros"
+description = "Macros for kakarot: #[service], #[derive(HttpRequest)], #[derive(Schema)]. Written on proc_macro alone."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "checkout"
+description = "The checkout example: a synchronous order request and an asynchronous payment, shipping and refund flow driven by the outbox, on any broker."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http.workspace = true
+kakarot.workspace = true
+kakarot-data.workspace = true
+kakarot-otel.workspace = true
+kakarot-nats.workspace = true
+kakarot-kafka.workspace = true
+kakarot-sqs.workspace = true
+
+[lints]
+workspace = true
