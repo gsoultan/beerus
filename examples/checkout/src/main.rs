@@ -41,7 +41,7 @@ fn broker() -> BrokerConfig {
 }
 
 fn main() {
-    let database = kakarot_data::kakarot_postgres::Config::parse(&env("DATABASE_URL", "postgres://postgres@localhost/checkout")).unwrap_or_else(|e| die(e));
+    let database = beerus_data::beerus_postgres::Config::parse(&env("DATABASE_URL", "postgres://postgres@localhost/checkout")).unwrap_or_else(|e| die(e));
     let workers = env("WORKERS", "0").parse().ok().filter(|n| *n > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
     let cfg = Config {
         database,
@@ -54,12 +54,12 @@ fn main() {
     if env("AUTO_MIGRATE", "") == "1" {
         let db = cfg.database.clone();
         kinetio::block_on(async move {
-            let pool = kakarot_data::kakarot_postgres::Pool::new(db, kakarot_data::kakarot_postgres::Options::default());
+            let pool = beerus_data::beerus_postgres::Pool::new(db, beerus_data::beerus_postgres::Options::default());
             let r = checkout::data::migrate(&pool).await;
             pool.close().await;
             r
         })
         .unwrap_or_else(|e| die(format!("migrate: {e}")));
     }
-    kakarot::serve(workers, |core| app::build(core, &cfg).unwrap_or_else(|e| die(e))).unwrap_or_else(|e| die(e));
+    beerus::serve(workers, |core| app::build(core, &cfg).unwrap_or_else(|e| die(e))).unwrap_or_else(|e| die(e));
 }

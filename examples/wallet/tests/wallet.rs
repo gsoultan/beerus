@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use kakarot::grpcx::{self, Named};
-use kakarot::queue::{Consumer, Memory};
-use kakarot::testkit::{self, Body, Ignore, Serving, TestServer};
-use kakarot::{auth, Code, Ctx, Error, Messages, Page, Result, Server, Usecase};
-use kakarot_data::kakarot_postgres::{Executor, Pool};
-use kakarot_data::outbox;
+use beerus::grpcx::{self, Named};
+use beerus::queue::{Consumer, Memory};
+use beerus::testkit::{self, Body, Ignore, Serving, TestServer};
+use beerus::{auth, Code, Ctx, Error, Messages, Page, Result, Server, Usecase};
+use beerus_data::beerus_postgres::{Executor, Pool};
+use beerus_data::outbox;
 use kinetio_http::grpc::{Channel, Routes};
 use wallet::app;
 use wallet::domain::{self, Account, Entry, ImportResult, TransferDone, User, INSUFFICIENT_FUNDS};
@@ -141,7 +141,7 @@ fn on_postgres_over_http_and_grpc() {
         let audit = Rc::new(MemAudit::default());
         let eps = app::endpoints(&pool, audit.clone());
         let tokens = Rc::new(app::parse_tokens("alice-secret=alice, bob-secret=bob"));
-        let mws = app::api(&kakarot::log::Memory::new().logger());
+        let mws = app::api(&beerus::log::Memory::new().logger());
         let srv = Rc::new(TestServer::start(app::router(&eps, &mws, &tokens)).await);
 
         let broker = Memory::new();

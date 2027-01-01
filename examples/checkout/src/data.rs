@@ -2,10 +2,10 @@
 
 use std::time::SystemTime;
 
-use kakarot::queue::Topic;
-use kakarot::{encoding, Ctx, Error, Result};
-use kakarot_data::kakarot_postgres::{Executor, Pool, Row};
-use kakarot_data::{executor, in_tx, outbox, DbResult};
+use beerus::queue::Topic;
+use beerus::{encoding, Ctx, Error, Result};
+use beerus_data::beerus_postgres::{Executor, Pool, Row};
+use beerus_data::{executor, in_tx, outbox, DbResult};
 use kinetio_http::json;
 
 use crate::domain::{Item, Line, Order, OrderPaid, OrderPlaced, OrderUpdated, Product, Record, RefundDue, Step, OUT_OF_STOCK, PENDING};
@@ -63,7 +63,7 @@ pub const ORDER_UPDATED: Topic<OrderUpdated> = Topic::new("order.updated");
 /// # Errors
 /// The database's.
 pub async fn migrate(pool: &Pool) -> Result<()> {
-    for sql in [MIGRATION, outbox::MIGRATION, kakarot_data::idempotency::MIGRATION] {
+    for sql in [MIGRATION, outbox::MIGRATION, beerus_data::idempotency::MIGRATION] {
         pool.batch(sql).await.map_db()?;
     }
     Ok(())

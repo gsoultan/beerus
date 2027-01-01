@@ -1,0 +1,19 @@
+[package]
+name = "beerus-postgres"
+description = "A PostgreSQL client on kinetio for beerus: wire protocol v3, SCRAM-SHA-256, extended queries, a per-core pool."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+beerus.workspace = true
+
+[features]
+# Connect over TLS (`sslmode`).
+tls = ["beerus/tls"]
+
+[lints]
+workspace = true

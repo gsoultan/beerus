@@ -1,10 +1,10 @@
 //! The PostgreSQL repositories. SQL types stay here: no layer above sees a
 //! row, only domain types.
 
-use kakarot::queue::Topic;
-use kakarot::{decode_cursor, next_page, Ctx, Error, Page, Result};
-use kakarot_data::kakarot_postgres::{Executor, Pool, Row};
-use kakarot_data::{executor, outbox, DbResult};
+use beerus::queue::Topic;
+use beerus::{decode_cursor, next_page, Ctx, Error, Page, Result};
+use beerus_data::beerus_postgres::{Executor, Pool, Row};
+use beerus_data::{executor, outbox, DbResult};
 use kinetio_http::json::{FromJson, ToJson};
 
 use crate::domain::{LineItem, Order};
@@ -37,7 +37,7 @@ pub const ORDER_PLACED: Topic<Order> = Topic::new("order.placed");
 /// # Errors
 /// The database's.
 pub async fn migrate(pool: &Pool) -> Result<()> {
-    for sql in [MIGRATION, outbox::MIGRATION, kakarot_data::idempotency::MIGRATION] {
+    for sql in [MIGRATION, outbox::MIGRATION, beerus_data::idempotency::MIGRATION] {
         pool.batch(sql).await.map_db()?;
     }
     Ok(())

@@ -1,0 +1,68 @@
+//! The domain types. They are also the DTOs: every layer passes them.
+
+use beerus::middleware::Validate;
+use beerus::{Error, HttpRequest, PageRequest, Result, Schema};
+use kinetio_http::json::{FromJson, ToJson};
+use kinetio_http::protobuf::Message;
+
+/// A note.
+#[derive(Clone, Debug, Default, PartialEq, ToJson, FromJson, Schema, Message)]
+pub struct Note {
+    /// Its id.
+    #[proto(1)]
+    pub id: String,
+    /// The title.
+    #[proto(2)]
+    pub title: String,
+    /// The text.
+    #[proto(3)]
+    pub body: String,
+    /// When it was written, RFC 3339.
+    #[proto(4)]
+    pub created_at: String,
+}
+
+/// The input to write a note.
+#[derive(Clone, Debug, Default, PartialEq, HttpRequest, Message)]
+pub struct CreateNote {
+    /// The title.
+    #[proto(1)]
+    pub title: String,
+    /// The text.
+    #[proto(2)]
+    pub body: String,
+}
+
+impl Validate for CreateNote {
+    fn validate(&self) -> Result<()> {
+        let mut fields = Vec::new();
+        if self.title.trim().is_empty() {
+            fields.push(("title", "required"));
+        }
+        if self.title.chars().count() > 200 {
+            fields.push(("title", "at most 200 characters"));
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+        Err(Error::invalid("invalid note", fields))
+    }
+}
+
+/// The input to read a note.
+#[derive(Clone, Debug, Default, PartialEq, HttpRequest, Message)]
+pub struct GetNote {
+    /// Which.
+    #[proto(1)]
+    #[http(path = "id")]
+    pub id: String,
+}
+
+/// The input to list notes, a page at a time.
+#[derive(Clone, Debug, Default, PartialEq, HttpRequest, Message)]
+pub struct ListNotes {
+    /// Which page.
+    #[proto(1)]
+    #[http(flatten)]
+    pub page: PageRequest,
+}

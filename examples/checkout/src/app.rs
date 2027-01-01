@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use kakarot::httpx::{self, Router};
-use kakarot::middleware::{self, idempotent, load_shed, retry, RetryPolicy};
-use kakarot::queue::{Consumer, Memory, Publisher, Subscriber};
-use kakarot::{decorate, wrap, App, Code, Ctx, Error, Job, Logger, Op, Result};
-use kakarot_data::kakarot_postgres::{Config as PgConfig, Options, Pool};
-use kakarot_data::{idempotency, outbox, TxManager};
+use beerus::httpx::{self, Router};
+use beerus::middleware::{self, idempotent, load_shed, retry, RetryPolicy};
+use beerus::queue::{Consumer, Memory, Publisher, Subscriber};
+use beerus::{decorate, wrap, App, Code, Ctx, Error, Job, Logger, Op, Result};
+use beerus_data::beerus_postgres::{Config as PgConfig, Options, Pool};
+use beerus_data::{idempotency, outbox, TxManager};
 use kinetio_http::{Response, StatusCode};
 
 use crate::data::{PgCatalog, PgEvents, PgOrders};
@@ -186,9 +186,9 @@ pub fn endpoints<P: Ports>(pool: &Pool, deps: &Rc<Deps<P>>) -> CheckoutEndpoints
 #[must_use]
 pub fn router(eps: &CheckoutEndpoints, logger: &Logger) -> Router {
     let r = Router::new();
-    r.layer(kakarot_otel::http());
+    r.layer(beerus_otel::http());
     r.handle_fn("GET /healthz", async |_ctx: Ctx, _req: &kinetio_http::Request<'_>| Response::new(StatusCode::OK));
-    let mws = [load_shed(256), kakarot_otel::middleware(), outbox::carry(kakarot_otel::headers), middleware::default(logger.clone(), Duration::from_secs(5))];
+    let mws = [load_shed(256), beerus_otel::middleware(), outbox::carry(beerus_otel::headers), middleware::default(logger.clone(), Duration::from_secs(5))];
     eps.register_http(&r, &mws);
     r.serve_openapi("GET /openapi.json", httpx::Info::new("checkout", "0.1.0"));
     r
@@ -205,17 +205,17 @@ pub fn broker(cfg: &BrokerConfig, logger: &Logger) -> Result<(Rc<dyn Publisher>,
             (Rc::new(m.clone()), Rc::new(m))
         }
         BrokerConfig::Nats(url) => {
-            let b = kakarot_nats::Broker::new(url, "CHECKOUT")?.subjects(&["order.>"]).group("checkout").logger(logger.clone());
+            let b = beerus_nats::Broker::new(url, "CHECKOUT")?.subjects(&["order.>"]).group("checkout").logger(logger.clone());
             (Rc::new(b.clone()), Rc::new(b))
         }
         BrokerConfig::Kafka(seeds) => {
             let seeds: Vec<&str> = seeds.iter().map(String::as_str).collect();
-            let b = kakarot_kafka::Broker::new(&seeds)?.group("checkout").dead_letter(".dead").logger(logger.clone());
+            let b = beerus_kafka::Broker::new(&seeds)?.group("checkout").dead_letter(".dead").logger(logger.clone());
             (Rc::new(b.clone()), Rc::new(b))
         }
         BrokerConfig::Sqs(queues) => {
-            let creds = kakarot_sqs::Credentials::from_env().ok_or_else(|| Error::new(Code::INVALID, "SQS needs AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"))?;
-            let b = queues.iter().fold(kakarot_sqs::Broker::new(creds).logger(logger.clone()), |b, (topic, url)| b.queue(topic, url));
+            let creds = beerus_sqs::Credentials::from_env().ok_or_else(|| Error::new(Code::INVALID, "SQS needs AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"))?;
+            let b = queues.iter().fold(beerus_sqs::Broker::new(creds).logger(logger.clone()), |b, (topic, url)| b.queue(topic, url));
             (Rc::new(b.clone()), Rc::new(b))
         }
     })
@@ -236,8 +236,8 @@ pub fn build(core: usize, cfg: &Config) -> Result<App> {
 
     // Asynchronous side: outbox row, relay, broker, handler.
     let (publisher, subscriber) = broker(&cfg.broker, &logger)?;
-    let consumer = Consumer::new("checkout", subscriber).logger(logger.clone()).extract(kakarot_otel::with_headers);
-    eps.register_queue(&consumer, &[kakarot_otel::middleware(), middleware::default(logger.clone(), Duration::from_secs(30))]);
+    let consumer = Consumer::new("checkout", subscriber).logger(logger.clone()).extract(beerus_otel::with_headers);
+    eps.register_queue(&consumer, &[beerus_otel::middleware(), middleware::default(logger.clone(), Duration::from_secs(30))]);
     let mut app = App::new("checkout").logger(logger.clone()).server(http).server(consumer);
 
     if core == 0 {

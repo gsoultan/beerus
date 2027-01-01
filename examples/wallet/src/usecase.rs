@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use kakarot::middleware::Validate;
-use kakarot::{auth, encoding, within, Code, Ctx, Error, Messages, Page, Result, TxManager, Usecase};
+use beerus::middleware::Validate;
+use beerus::{auth, encoding, within, Code, Ctx, Error, Messages, Page, Result, TxManager, Usecase};
 
 use crate::domain::{self, Account, Audited, Entry, ImportResult, TransferDone, User, INSUFFICIENT_FUNDS};
 

@@ -12,11 +12,11 @@ use checkout::app::{self, BrokerConfig, DemoPayments, DemoWarehouse, LogNotifier
 use checkout::domain::{self, Handled, Item, Line, Order, OrderPaid, OrderPlaced, OrderUpdated, Product, Record, RefundDue, CANCELLED, PAID, PENDING, SHIPPED};
 use checkout::service::CheckoutEndpoints;
 use checkout::usecase::{self, Catalog, Deps, Events, ExpireOrders, Orders, Payments, Ports};
-use kakarot::queue::Consumer;
-use kakarot::testkit::{self, Body, Ignore, Serving, TestServer};
-use kakarot::{Code, Ctx, Error, Logger, Result, Server, Usecase};
-use kakarot_data::kakarot_postgres::{Executor, Pool};
-use kakarot_data::outbox;
+use beerus::queue::Consumer;
+use beerus::testkit::{self, Body, Ignore, Serving, TestServer};
+use beerus::{Code, Ctx, Error, Logger, Result, Server, Usecase};
+use beerus_data::beerus_postgres::{Executor, Pool};
+use beerus_data::outbox;
 use kinetio::sync::Notify;
 
 /// Products, orders and events in memory.
@@ -245,7 +245,7 @@ fn the_saga_on_postgres() {
         let pool = Pool::connect(&url).unwrap();
         pool.batch("DROP TABLE IF EXISTS checkout_steps, checkout_lines, checkout_orders, products, outbox_events, idempotency_records").await.unwrap();
         checkout::data::migrate(&pool).await.unwrap();
-        let log = kakarot::log::Memory::new();
+        let log = beerus::log::Memory::new();
         let pay = Rc::new(quiet_payments());
         let deps = app::deps(&pool, pay.clone(), Rc::new(DemoWarehouse), Rc::new(LogNotifier(log.logger())));
         let eps: CheckoutEndpoints = app::endpoints(&pool, &deps);

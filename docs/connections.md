@@ -1,14 +1,14 @@
 # Connections: TLS and authentication
 
-The PostgreSQL, NATS and Kafka clients share one connection type, `kakarot::net::Conn`: plain TCP, or TLS through rustls when the crate's `tls` feature is on. Without the feature everything builds, and asking for TLS is an error that names the feature.
+The PostgreSQL, NATS and Kafka clients share one connection type, `beerus::net::Conn`: plain TCP, or TLS through rustls when the crate's `tls` feature is on. Without the feature everything builds, and asking for TLS is an error that names the feature.
 
 ```toml
-kakarot-postgres = { version = "0.1", features = ["tls"] }
-kakarot-nats = { version = "0.1", features = ["tls", "nkeys"] }
-kakarot-kafka = { version = "0.1", features = ["tls"] }
+beerus-postgres = { version = "0.1", features = ["tls"] }
+beerus-nats = { version = "0.1", features = ["tls", "nkeys"] }
+beerus-kafka = { version = "0.1", features = ["tls"] }
 ```
 
-What to trust is a `kakarot::net::TlsConfig`, built once and shared:
+What to trust is a `beerus::net::TlsConfig`, built once and shared:
 
 | Constructor | Trusts |
 |---|---|
@@ -53,7 +53,7 @@ let broker = Broker::new("tls://nats.internal:4222", "ORDERS")?
 | nkey | `Broker::nkey(seed)`, with the `nkeys` feature: the seed (`SU...`) signs the server's nonce |
 | decentralized (JWT) | `Broker::credentials(path)`, with the `nkeys` feature: the `.creds` file `nsc` writes |
 
-`kakarot_nats::KeyPair::generate()` makes a new user key; `public_key()` is what the server's configuration names and `seed()` is the secret to store.
+`beerus_nats::KeyPair::generate()` makes a new user key; `public_key()` is what the server's configuration names and `seed()` is the secret to store.
 
 ## Kafka
 
@@ -78,11 +78,11 @@ Each crate's live tests have a TLS case that runs when its variables are set:
 
 ```console
 $ PG_TLS_URL='postgres://tlsu:pw@localhost:5432/postgres?sslmode=verify-full&sslrootcert=ca.pem' \
-    cargo test -p kakarot-postgres --features tls
+    cargo test -p beerus-postgres --features tls
 $ NATS_TLS_URL=tls://localhost:4223 NATS_TLS_CA=ca.pem NATS_NKEY_SEED=SU... \
-    cargo test -p kakarot-nats --features tls,nkeys
+    cargo test -p beerus-nats --features tls,nkeys
 $ KAFKA_SECURE=localhost:9094,localhost:9095,localhost:9096 KAFKA_TLS_CA=ca.pem \
-    cargo test -p kakarot-kafka --features tls
+    cargo test -p beerus-kafka --features tls
 ```
 
 The comments on those tests say what the server must be set up with: a role admitted only over TLS, a user with that nkey, the `SSL`, `SASL_SSL` and `SASL_PLAINTEXT` listeners and the users they authenticate.

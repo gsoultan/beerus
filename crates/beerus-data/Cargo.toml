@@ -1,0 +1,17 @@
+[package]
+name = "beerus-data"
+description = "PostgreSQL for beerus: transactions through the context, error mapping, a transactional outbox and an idempotency store."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http.workspace = true
+beerus.workspace = true
+beerus-postgres.workspace = true
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
-# kakarot for Rust
+# beerus for Rust
 
-A layered framework on kinetio, thread-per-core and without tokio: **transport → middleware → endpoint → service → usecase → repository**, each layer with a typed contract. You write the domain types, the usecases and one service trait; `#[kakarot::service]` writes the endpoints and the HTTP, gRPC and queue bindings.
+A layered framework on kinetio, thread-per-core and without tokio: **transport → middleware → endpoint → service → usecase → repository**, each layer with a typed contract. You write the domain types, the usecases and one service trait; `#[beerus::service]` writes the endpoints and the HTTP, gRPC and queue bindings.
 
 ## Guides
 
@@ -16,7 +16,7 @@ The [README](../README.md) is the reference for every crate. Three complete serv
 ## The idea in one screen
 
 ```rust
-#[kakarot::service("order")]
+#[beerus::service("order")]
 pub trait OrderService {
     #[http("POST /orders")]
     #[grpc]
@@ -27,4 +27,4 @@ pub trait OrderService {
 }
 ```
 
-From this trait you get typed endpoints (`OrderEndpoints`), HTTP routes with OpenAPI, a gRPC service and client, a `.proto` file (`kakarot proto`), and queue handlers. Every one of them runs the same middleware and returns the same error codes.
+From this trait you get typed endpoints (`OrderEndpoints`), HTTP routes with OpenAPI, a gRPC service and client, a `.proto` file (`beerus proto`), and queue handlers. Every one of them runs the same middleware and returns the same error codes.

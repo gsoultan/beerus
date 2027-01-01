@@ -4,13 +4,13 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use kakarot::grpcx;
-use kakarot::httpx::{self, Router};
-use kakarot::middleware::{self, idempotent_for, load_shed};
-use kakarot::queue::{Consumer, Memory};
-use kakarot::{auth, decorate, App, Code, Ctx, Error, Logger, Middleware, Op, Result};
-use kakarot_data::kakarot_postgres::{Config as PgConfig, Options, Pool};
-use kakarot_data::{idempotency, outbox, TxManager};
+use beerus::grpcx;
+use beerus::httpx::{self, Router};
+use beerus::middleware::{self, idempotent_for, load_shed};
+use beerus::queue::{Consumer, Memory};
+use beerus::{auth, decorate, App, Code, Ctx, Error, Logger, Middleware, Op, Result};
+use beerus_data::beerus_postgres::{Config as PgConfig, Options, Pool};
+use beerus_data::{idempotency, outbox, TxManager};
 use kinetio_http::grpc::{self as grpc, Routes};
 use kinetio_http::{Response, StatusCode};
 
@@ -84,7 +84,7 @@ impl Audit for LogAudit {
 #[must_use]
 pub fn endpoints<T: Audit + 'static>(pool: &Pool, audit: Rc<T>) -> WalletEndpoints {
     let accounts = Rc::new(PgAccounts { pool: pool.clone() });
-    let tx: Rc<dyn kakarot::TxManager> = Rc::new(TxManager::new(pool.clone()));
+    let tx: Rc<dyn beerus::TxManager> = Rc::new(TxManager::new(pool.clone()));
     let deposit = Rc::new(usecase::Deposit { accounts: accounts.clone(), tx: tx.clone() });
     let svc = Wallet {
         open: usecase::OpenAccount { accounts: accounts.clone() },
@@ -111,8 +111,8 @@ pub fn endpoints<T: Audit + 'static>(pool: &Pool, audit: Rc<T>) -> WalletEndpoin
 pub fn api(logger: &Logger) -> Vec<Middleware> {
     vec![
         load_shed(256),
-        kakarot_otel::middleware(),
-        outbox::carry(kakarot_otel::headers),
+        beerus_otel::middleware(),
+        outbox::carry(beerus_otel::headers),
         middleware::default(logger.clone(), Duration::from_secs(5)),
         auth::authenticated::<User>(),
     ]
@@ -122,7 +122,7 @@ pub fn api(logger: &Logger) -> Vec<Middleware> {
 #[must_use]
 pub fn router(eps: &WalletEndpoints, mws: &[Middleware], tokens: &Rc<Vec<(String, String)>>) -> Router {
     let r = Router::new();
-    r.layer(kakarot_otel::http());
+    r.layer(beerus_otel::http());
     r.layer(auth::bearer(verifier(tokens.clone())));
     r.handle_fn("GET /healthz", async |_ctx: Ctx, _req: &kinetio_http::Request<'_>| Response::new(StatusCode::OK));
     eps.register_http(&r, mws);
@@ -157,8 +157,8 @@ pub fn build(core: usize, cfg: &Config) -> Result<App> {
 
     // transfer.completed: outbox row, relay, broker, audit_transfer.
     let broker = Memory::new();
-    let consumer = Consumer::new("wallet", broker.clone()).logger(logger.clone()).extract(kakarot_otel::with_headers);
-    eps.register_queue(&consumer, &[kakarot_otel::middleware(), middleware::default(logger.clone(), Duration::from_secs(30))]);
+    let consumer = Consumer::new("wallet", broker.clone()).logger(logger.clone()).extract(beerus_otel::with_headers);
+    eps.register_queue(&consumer, &[beerus_otel::middleware(), middleware::default(logger.clone(), Duration::from_secs(30))]);
 
     let mut app = App::new("wallet").logger(logger.clone()).server(http).server(grpc).server(consumer);
     if core == 0 {

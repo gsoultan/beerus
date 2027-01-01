@@ -1,0 +1,17 @@
+//! {{name}}: a layered service on beerus.
+//!
+//! | module    | holds                                                    | may use             |
+//! |-----------|----------------------------------------------------------|---------------------|
+//! | `domain`  | the types every layer passes (they are also the DTOs)    | nothing             |
+//! | `usecase` | one type per business operation, and the ports it needs  | domain              |
+//! | `service` | the contract the transports are generated from           | domain, usecase     |
+//! | `data`    | PostgreSQL implementations of the ports                  | domain, usecase     |
+//! | `app`     | the wiring                                               | everything          |
+//!
+//! `beerus check` enforces the last column.
+
+pub mod app;
+pub mod data;
+pub mod domain;
+pub mod service;
+pub mod usecase;

@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use kakarot::middleware::{Keyed, Validate};
-use kakarot::{Code, Error, HttpRequest, Result, Schema};
+use beerus::middleware::{Keyed, Validate};
+use beerus::{Code, Error, HttpRequest, Result, Schema};
 use kinetio_http::json::{FromJson, ToJson};
 use kinetio_http::protobuf::Message;
 

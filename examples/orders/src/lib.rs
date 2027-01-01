@@ -9,7 +9,7 @@
 //! | [`data`] | PostgreSQL repositories implementing the ports | `usecase`, `domain` |
 //! | [`app`] | wiring, by hand | everything |
 //!
-//! `kakarot check` enforces the table.
+//! `beerus check` enforces the table.
 
 pub mod app;
 pub mod data;

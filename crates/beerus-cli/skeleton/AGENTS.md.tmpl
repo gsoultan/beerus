@@ -1,0 +1,34 @@
+# {{name}}: notes for agents and developers
+
+A layered service on [beerus](https://github.com/gsoultan/beerus). Each layer
+is one module under `src/`:
+
+| module    | holds                                                    | may use             |
+| :-------- | :------------------------------------------------------- | :------------------ |
+| `domain`  | the types every layer passes (they are also the DTOs)    | nothing             |
+| `usecase` | one type per business operation, and the ports it needs  | domain              |
+| `service` | the contract the transports are generated from           | domain, usecase     |
+| `data`    | PostgreSQL implementations of the ports                  | domain, usecase     |
+| `app`     | the wiring                                               | everything          |
+
+`domain`, `usecase` and `service` use no database, broker or transport crate.
+`data` uses no transport. `beerus check` enforces both.
+
+## Adding an operation
+
+1. Add the input and output types to `domain`, with `#[proto(N)]` tags and,
+   for inputs, a `Validate` impl.
+2. Add the usecase to `usecase`, and any port method it needs.
+3. Add a method to the service trait with `#[http("METHOD /path")]`,
+   `#[grpc]` and/or `#[queue("topic")]`, and implement it on `Notes`.
+4. Implement the new port methods in `data`.
+5. Run `beerus proto` if the method is on gRPC, then `beerus check` and
+   `cargo test`.
+
+## Rules
+
+- Errors are `beerus::Error` with a code; the transports map codes to
+  statuses. Do not build HTTP responses in a usecase.
+- Values go to SQL as parameters, never formatted into the text.
+- One runtime thread per core and no locks: per-core state is `Rc` and
+  `RefCell`, never `Arc<Mutex<_>>`.
