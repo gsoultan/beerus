@@ -1,4 +1,4 @@
-//! A small money-transfer service on kakarot, with every layer:
+//! A small money-transfer service on beerus, with every layer:
 //!
 //! | module    | holds                                                          |
 //! |-----------|----------------------------------------------------------------|

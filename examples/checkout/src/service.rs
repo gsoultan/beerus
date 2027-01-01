@@ -4,13 +4,13 @@
 
 use std::rc::Rc;
 
-use kakarot::{Ctx, Result, Usecase};
+use beerus::{Ctx, Result, Usecase};
 
 use crate::domain::{AddProduct, CancelOrder, GetOrder, GetProduct, Handled, Order, OrderPaid, OrderPlaced, OrderUpdated, PlaceOrder, Product, RefundDue};
 use crate::usecase::{self, Deps, Ports};
 
 /// The contract.
-#[kakarot::service("checkout")]
+#[beerus::service("checkout")]
 pub trait CheckoutService {
     /// Put a product in the catalog.
     #[http("POST /products")]

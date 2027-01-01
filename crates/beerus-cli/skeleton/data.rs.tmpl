@@ -1,0 +1,87 @@
+//! The PostgreSQL implementation of the ports. No layer above sees a row.
+
+use beerus::{decode_cursor, next_page, Ctx, Error, Page, Result};
+use beerus_data::beerus_postgres::{Executor, Pool, Row};
+use beerus_data::{executor, DbResult};
+use kinetio_http::json::{FromJson, ToJson};
+
+use crate::domain::Note;
+use crate::usecase::NoteRepository;
+
+/// The schema.
+pub const MIGRATION: &str = "
+CREATE TABLE IF NOT EXISTS notes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    title varchar(200) NOT NULL,
+    body text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS notes_created ON notes (created_at, id);
+";
+
+/// Apply [`MIGRATION`].
+///
+/// # Errors
+/// The database's.
+pub async fn migrate(pool: &Pool) -> Result<()> {
+    pool.batch(MIGRATION).await.map_db()
+}
+
+const COLUMNS: &str = "id::text, title, body, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')";
+
+fn note(row: &Row) -> Result<Note> {
+    Ok(Note { id: row.get(0).map_db()?, title: row.get(1).map_db()?, body: row.get(2).map_db()?, created_at: row.get(3).map_db()? })
+}
+
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36 && s.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
+}
+
+#[derive(ToJson, FromJson)]
+struct Cursor {
+    t: String,
+    id: String,
+}
+
+/// Notes in PostgreSQL.
+#[derive(Clone, Debug)]
+pub struct PgNotes {
+    /// The pool; a transaction, when there is one, comes from the context.
+    pub pool: Pool,
+}
+
+impl NoteRepository for PgNotes {
+    async fn create(&self, ctx: &Ctx, n: &mut Note) -> Result<()> {
+        let row = executor(ctx, &self.pool)
+            .query_one(&format!("INSERT INTO notes (title, body) VALUES ($1, $2) RETURNING {COLUMNS}"), &[&n.title, &n.body])
+            .await
+            .map_db()?;
+        *n = note(&row)?;
+        Ok(())
+    }
+
+    async fn get(&self, ctx: &Ctx, id: &str) -> Result<Note> {
+        if !is_uuid(id) {
+            return Err(Error::not_found("note", id));
+        }
+        let row = executor(ctx, &self.pool).query_opt(&format!("SELECT {COLUMNS} FROM notes WHERE id = $1::uuid"), &[&id]).await.map_db()?;
+        note(&row.ok_or_else(|| Error::not_found("note", id))?)
+    }
+
+    /// A keyset page on `(created_at, id)`.
+    async fn list(&self, ctx: &Ctx, cursor: &str, limit: usize) -> Result<Page<Note>> {
+        let after: Option<Cursor> = decode_cursor(cursor)?;
+        let n = i64::try_from(limit + 1).unwrap_or(101);
+        let ex = executor(ctx, &self.pool);
+        let rows = match &after {
+            None => ex.query(&format!("SELECT {COLUMNS} FROM notes ORDER BY created_at, id LIMIT $1"), &[&n]).await,
+            Some(c) => {
+                ex.query(&format!("SELECT {COLUMNS} FROM notes WHERE (created_at, id) > ($2::timestamptz, $3::uuid) ORDER BY created_at, id LIMIT $1"), &[&n, &c.t, &c.id])
+                    .await
+            }
+        }
+        .map_db()?;
+        let notes = rows.iter().map(note).collect::<Result<Vec<_>>>()?;
+        Ok(next_page(notes, limit, Clone::clone, |n| Cursor { t: n.created_at.clone(), id: n.id.clone() }))
+    }
+}

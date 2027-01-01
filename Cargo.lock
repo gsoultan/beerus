@@ -25,6 +25,85 @@ dependencies = [
 ]
 
 [[package]]
+name = "beerus"
+version = "0.1.0"
+dependencies = [
+ "beerus-macros",
+ "kinetio",
+ "kinetio-http",
+ "kinetio-http-tls",
+]
+
+[[package]]
+name = "beerus-cli"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "beerus-data"
+version = "0.1.0"
+dependencies = [
+ "beerus",
+ "beerus-postgres",
+ "kinetio",
+ "kinetio-http",
+]
+
+[[package]]
+name = "beerus-kafka"
+version = "0.1.0"
+dependencies = [
+ "beerus",
+ "kinetio",
+ "kinetio-http-compress",
+]
+
+[[package]]
+name = "beerus-macros"
+version = "0.1.0"
+
+[[package]]
+name = "beerus-nats"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "beerus",
+ "kinetio",
+ "kinetio-http",
+]
+
+[[package]]
+name = "beerus-otel"
+version = "0.1.0"
+dependencies = [
+ "beerus",
+ "kinetio",
+ "kinetio-http",
+ "opentelemetry",
+ "opentelemetry_sdk",
+]
+
+[[package]]
+name = "beerus-postgres"
+version = "0.1.0"
+dependencies = [
+ "beerus",
+ "kinetio",
+]
+
+[[package]]
+name = "beerus-sqs"
+version = "0.1.0"
+dependencies = [
+ "beerus",
+ "kinetio",
+ "kinetio-http",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -52,12 +131,12 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "checkout"
 version = "0.1.0"
 dependencies = [
- "kakarot",
- "kakarot-data",
- "kakarot-kafka",
- "kakarot-nats",
- "kakarot-otel",
- "kakarot-sqs",
+ "beerus",
+ "beerus-data",
+ "beerus-kafka",
+ "beerus-nats",
+ "beerus-otel",
+ "beerus-sqs",
  "kinetio",
  "kinetio-http",
 ]
@@ -200,85 +279,6 @@ dependencies = [
  "futures-util",
  "tokio",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "kakarot"
-version = "0.1.0"
-dependencies = [
- "kakarot-macros",
- "kinetio",
- "kinetio-http",
- "kinetio-http-tls",
-]
-
-[[package]]
-name = "kakarot-cli"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "kakarot-data"
-version = "0.1.0"
-dependencies = [
- "kakarot",
- "kakarot-postgres",
- "kinetio",
- "kinetio-http",
-]
-
-[[package]]
-name = "kakarot-kafka"
-version = "0.1.0"
-dependencies = [
- "kakarot",
- "kinetio",
- "kinetio-http-compress",
-]
-
-[[package]]
-name = "kakarot-macros"
-version = "0.1.0"
-
-[[package]]
-name = "kakarot-nats"
-version = "0.1.0"
-dependencies = [
- "aws-lc-rs",
- "kakarot",
- "kinetio",
- "kinetio-http",
-]
-
-[[package]]
-name = "kakarot-otel"
-version = "0.1.0"
-dependencies = [
- "kakarot",
- "kinetio",
- "kinetio-http",
- "opentelemetry",
- "opentelemetry_sdk",
-]
-
-[[package]]
-name = "kakarot-postgres"
-version = "0.1.0"
-dependencies = [
- "kakarot",
- "kinetio",
-]
-
-[[package]]
-name = "kakarot-sqs"
-version = "0.1.0"
-dependencies = [
- "kakarot",
- "kinetio",
- "kinetio-http",
 ]
 
 [[package]]
@@ -446,9 +446,9 @@ dependencies = [
 name = "orders"
 version = "0.1.0"
 dependencies = [
- "kakarot",
- "kakarot-data",
- "kakarot-otel",
+ "beerus",
+ "beerus-data",
+ "beerus-otel",
  "kinetio",
  "kinetio-http",
 ]
@@ -685,9 +685,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "wallet"
 version = "0.1.0"
 dependencies = [
- "kakarot",
- "kakarot-data",
- "kakarot-otel",
+ "beerus",
+ "beerus-data",
+ "beerus-otel",
  "kinetio",
  "kinetio-http",
 ]

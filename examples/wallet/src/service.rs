@@ -1,12 +1,12 @@
 //! The wallet's API: the contract every transport is generated from.
 
-use kakarot::{Ctx, Messages, Page, Result, Usecase};
+use beerus::{Ctx, Messages, Page, Result, Usecase};
 
 use crate::domain::{Account, Audited, Deposit, Entry, GetAccount, ImportResult, ListEntries, OpenAccount, Transfer, TransferDone};
 use crate::usecase::{self, Accounts, Audit, Events};
 
 /// The contract.
-#[kakarot::service("wallet")]
+#[beerus::service("wallet")]
 pub trait WalletService {
     /// Open an account for the caller.
     #[http("POST /accounts")]

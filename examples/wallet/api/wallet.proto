@@ -1,4 +1,4 @@
-// The WalletService contract for gRPC clients. Written by `kakarot proto` from src/service.rs; edit
+// The WalletService contract for gRPC clients. Written by `beerus proto` from src/service.rs; edit
 // the Rust types and run it again.
 syntax = "proto3";
 

@@ -1,0 +1,20 @@
+[package]
+name = "beerus-kafka"
+description = "Kafka for beerus queue consumers and the outbox relay, with its own client on kinetio: record batches v2, consumer groups."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+beerus.workspace = true
+kinetio-http-compress = "0.2.3"
+
+[features]
+# Connect over TLS (`Broker::tls`).
+tls = ["beerus/tls"]
+
+[lints]
+workspace = true

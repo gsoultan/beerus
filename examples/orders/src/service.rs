@@ -1,15 +1,15 @@
 //! The API of the order bounded context. It composes usecases and is where
 //! authorization belongs; it knows nothing of HTTP or SQL. The
-//! `#[kakarot::service]` macro writes the endpoints and the HTTP, gRPC and
+//! `#[beerus::service]` macro writes the endpoints and the HTTP, gRPC and
 //! queue bindings from the trait.
 
-use kakarot::{Ctx, Messages, Page, Result, Usecase};
+use beerus::{Ctx, Messages, Page, Result, Usecase};
 
 use crate::domain::{ExportOrders, GetOrder, ListOrders, Notified, Order, PlaceOrder};
 use crate::usecase::{self, Events, Notifier, OrderRepository};
 
 /// The contract endpoints and routes are generated from.
-#[kakarot::service("order")]
+#[beerus::service("order")]
 pub trait OrderService {
     /// Place an order.
     #[http("POST /orders")]

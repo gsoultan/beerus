@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use kakarot::{within, Ctx, Messages, Page, Result, TxManager, Usecase};
+use beerus::{within, Ctx, Messages, Page, Result, TxManager, Usecase};
 
 use crate::domain::{self, Notified, Order, STATUS_PLACED};
 

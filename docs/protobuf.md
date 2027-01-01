@@ -1,17 +1,17 @@
 # Protobuf clients
 
-A kakarot gRPC service is defined by a Rust trait, and its domain types derive kinetio-http's `Message`, so the server speaks protobuf from the start; it also answers gRPC calls encoded as JSON, gRPC-Web and Connect. Clients in other languages want a `.proto` file. `kakarot proto` writes it from the same types, with no protoc step on the Rust side.
+A beerus gRPC service is defined by a Rust trait, and its domain types derive kinetio-http's `Message`, so the server speaks protobuf from the start; it also answers gRPC calls encoded as JSON, gRPC-Web and Connect. Clients in other languages want a `.proto` file. `beerus proto` writes it from the same types, with no protoc step on the Rust side.
 
 ## Write the file
 
-`kakarot proto [dir]` writes `api/<group>.proto` for every service with `#[grpc]` methods. The group is the one named in `#[kakarot::service("order")]`, so that gives `api/order.proto`, with `package order;` and `service OrderService`. Two services in the same group get `api/<group>_<service>.proto` each (`api/shop_payment_service.proto`).
+`beerus proto [dir]` writes `api/<group>.proto` for every service with `#[grpc]` methods. The group is the one named in `#[beerus::service("order")]`, so that gives `api/order.proto`, with `package order;` and `service OrderService`. Two services in the same group get `api/<group>_<service>.proto` each (`api/shop_payment_service.proto`).
 
 ```console
-$ kakarot proto        # writes api/order.proto
-$ kakarot check        # fails when api/order.proto is out of date
+$ beerus proto        # writes api/order.proto
+$ beerus check        # fails when api/order.proto is out of date
 ```
 
-Commit the file. A change that would break existing clients then shows up as a diff of the `.proto` file in review, and `kakarot check` in CI catches a file nobody regenerated. The file compiles with protoc, and `examples/orders/api/order.proto` is the contract a Python client built with `grpcio-tools` uses against the orders example.
+Commit the file. A change that would break existing clients then shows up as a diff of the `.proto` file in review, and `beerus check` in CI catches a file nobody regenerated. The file compiles with protoc, and `examples/orders/api/order.proto` is the contract a Python client built with `grpcio-tools` uses against the orders example.
 
 Methods are named in PascalCase (`place_order` is `PlaceOrder`), and the rpc lines name their messages fully qualified (`rpc PlaceOrder(.order.PlaceOrder) returns (.order.Order)`), because inside a service protoc would read a message named like its method as the method.
 
@@ -42,9 +42,9 @@ Further rules:
 - **Field names** are the Rust names, or `#[proto(N, name = "...")]`. The JSON name is protoc's default (`customer_id` is `customerId`) unless `json = "..."` says otherwise, which the file then carries as `[json_name = "..."]`.
 - **Left out:** fields without a `#[proto]` attribute.
 - **Enum values** are the variant names in SHOUTING_SNAKE_CASE (`InProgress` is `IN_PROGRESS`), or `#[proto(name = "...")]`, with the variant's number.
-- `SystemTime` has no mapping: carry an RFC 3339 `String` (`kakarot::encoding::rfc3339`), or a struct with `wkt = "timestamp"`.
+- `SystemTime` has no mapping: carry an RFC 3339 `String` (`beerus::encoding::rfc3339`), or a struct with `wkt = "timestamp"`.
 
-`kakarot proto` fails with the struct and field it cannot map, and the name of a type it cannot find in the crate.
+`beerus proto` fails with the struct and field it cannot map, and the name of a type it cannot find in the crate.
 
 ## Field numbers
 

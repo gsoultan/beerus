@@ -14,7 +14,7 @@ fn env(key: &str, default: &str) -> String {
 }
 
 fn main() {
-    let database = match kakarot_data::kakarot_postgres::Config::parse(&env("DATABASE_URL", "postgres://postgres@localhost/orders")) {
+    let database = match beerus_data::beerus_postgres::Config::parse(&env("DATABASE_URL", "postgres://postgres@localhost/orders")) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("orders: {e}");
@@ -26,7 +26,7 @@ fn main() {
     if env("AUTO_MIGRATE", "") == "1" {
         let db = cfg.database.clone();
         let migrated = kinetio::block_on(async move {
-            let pool = kakarot_data::kakarot_postgres::Pool::new(db, kakarot_data::kakarot_postgres::Options::default());
+            let pool = beerus_data::beerus_postgres::Pool::new(db, beerus_data::beerus_postgres::Options::default());
             let r = orders::data::migrate(&pool).await;
             pool.close().await;
             r
@@ -36,7 +36,7 @@ fn main() {
             std::process::exit(1);
         }
     }
-    let result = kakarot::serve(workers, |core| match app::build(core, &cfg) {
+    let result = beerus::serve(workers, |core| match app::build(core, &cfg) {
         Ok(app) => app,
         Err(e) => {
             eprintln!("orders: {e}");

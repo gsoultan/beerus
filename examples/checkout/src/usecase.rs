@@ -14,7 +14,7 @@
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use kakarot::{within, Ctx, Error, Result, TxManager, Usecase};
+use beerus::{within, Ctx, Error, Result, TxManager, Usecase};
 
 use crate::domain::{
     self, Handled, Item, Line, Order, OrderPaid, OrderPlaced, OrderUpdated, Product, Record, RefundDue, CANCELLED, DECLINED, PAID,

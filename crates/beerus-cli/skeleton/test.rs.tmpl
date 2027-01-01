@@ -1,0 +1,56 @@
+//! The API over HTTP, with an in-memory repository: no database needed.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use beerus::testkit::{Body, Ignore, TestServer};
+use beerus::{next_page, Ctx, Error, Logger, Page, Result};
+use {{crate}}::domain::Note;
+use {{crate}}::usecase::NoteRepository;
+
+#[derive(Default)]
+struct MemNotes(RefCell<Vec<Note>>);
+
+impl NoteRepository for MemNotes {
+    async fn create(&self, _ctx: &Ctx, n: &mut Note) -> Result<()> {
+        let mut rows = self.0.borrow_mut();
+        n.id = format!("n{}", rows.len() + 1);
+        rows.push(n.clone());
+        Ok(())
+    }
+    async fn get(&self, _ctx: &Ctx, id: &str) -> Result<Note> {
+        self.0.borrow().iter().find(|n| n.id == id).cloned().ok_or_else(|| Error::not_found("note", id))
+    }
+    async fn list(&self, _ctx: &Ctx, cursor: &str, limit: usize) -> Result<Page<Note>> {
+        let after: usize = cursor.parse().unwrap_or(0);
+        let rows: Vec<Note> = self.0.borrow().iter().skip(after).take(limit + 1).cloned().collect();
+        let mut p = next_page(rows, limit, Clone::clone, |_| 0);
+        if !p.next.is_empty() {
+            p.next = (after + limit).to_string();
+        }
+        Ok(p)
+    }
+}
+
+#[test]
+fn notes_over_http() {
+    kinetio::block_on(async {
+        let eps = {{crate}}::app::endpoints(Rc::new(MemNotes::default()));
+        let srv = TestServer::start({{crate}}::app::router(&eps, &Logger::discard())).await;
+
+        let created = srv.send::<Note>("POST", "/notes", Body::from(r#"{"title":"hello","body":"world"}"#), &[]).await;
+        assert_eq!(created.status, 201);
+        let id = created.body().id.clone();
+        assert_eq!(srv.send::<Note>("GET", &format!("/notes/{id}"), Body::None, &[]).await.body().title, "hello");
+        assert_eq!(srv.send::<Ignore>("GET", "/notes/nope", Body::None, &[]).await.status, 404);
+
+        let bad = srv.send::<Ignore>("POST", "/notes", Body::from(r#"{"title":" "}"#), &[]).await;
+        assert_eq!(bad.status, 400);
+        assert!(bad.error.fields.contains_key("title"));
+
+        srv.send::<Note>("POST", "/notes", Body::from(r#"{"title":"second","body":""}"#), &[]).await;
+        let page = srv.send::<Page<Note>>("GET", "/notes?limit=1", Body::None, &[]).await;
+        assert_eq!((page.body().items.len(), page.body().next.as_str()), (1, "1"));
+        srv.stop().await;
+    });
+}

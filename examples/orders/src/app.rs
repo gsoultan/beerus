@@ -4,13 +4,13 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use kakarot::grpcx;
-use kakarot::httpx::{self, Router};
-use kakarot::middleware::{self, idempotent, load_shed};
-use kakarot::queue::{Consumer, Memory};
-use kakarot::{decorate, App, Ctx, Logger, Op, Result};
-use kakarot_data::kakarot_postgres::{Config as PgConfig, Options, Pool};
-use kakarot_data::{idempotency, outbox, TxManager};
+use beerus::grpcx;
+use beerus::httpx::{self, Router};
+use beerus::middleware::{self, idempotent, load_shed};
+use beerus::queue::{Consumer, Memory};
+use beerus::{decorate, App, Ctx, Logger, Op, Result};
+use beerus_data::beerus_postgres::{Config as PgConfig, Options, Pool};
+use beerus_data::{idempotency, outbox, TxManager};
 use kinetio_http::grpc::Routes;
 use kinetio_http::{Response, StatusCode};
 
@@ -72,24 +72,24 @@ pub fn build(core: usize, cfg: &Config) -> Result<App> {
     // Shed load first, then trace, recover, log and bound every call.
     let mws = vec![
         load_shed(512),
-        kakarot_otel::middleware(),
-        outbox::carry(kakarot_otel::headers),
+        beerus_otel::middleware(),
+        outbox::carry(beerus_otel::headers),
         middleware::default(logger.clone(), Duration::from_secs(5)),
     ];
     let r = Router::new();
-    r.layer(kakarot_otel::http());
+    r.layer(beerus_otel::http());
     r.handle_fn("GET /healthz", async |_ctx: Ctx, _req: &kinetio_http::Request<'_>| Response::new(StatusCode::OK));
     eps.register_http(&r, &mws);
     r.serve_openapi("GET /openapi.json", httpx::Info::new("orders", "0.1.0"));
-    let http = httpx::Server::bind(cfg.http.as_str(), r).map_err(kakarot::Error::internal)?;
-    let grpc = grpcx::Server::bind(cfg.grpc.as_str(), Routes::new().add_service(eps.grpc(&mws))).map_err(kakarot::Error::internal)?;
+    let http = httpx::Server::bind(cfg.http.as_str(), r).map_err(beerus::Error::internal)?;
+    let grpc = grpcx::Server::bind(cfg.grpc.as_str(), Routes::new().add_service(eps.grpc(&mws))).map_err(beerus::Error::internal)?;
 
     // Events: the relay publishes committed events to the broker, and the
     // consumer runs them through the same endpoints. Memory keeps it in one
-    // process; swap in kakarot-nats, -kafka or -sqs for more.
+    // process; swap in beerus-nats, -kafka or -sqs for more.
     let broker = Memory::new();
-    let consumer = Consumer::new("order", broker.clone()).logger(logger.clone()).extract(kakarot_otel::with_headers);
-    eps.register_queue(&consumer, &[kakarot_otel::middleware(), middleware::default(logger.clone(), Duration::from_secs(30))]);
+    let consumer = Consumer::new("order", broker.clone()).logger(logger.clone()).extract(beerus_otel::with_headers);
+    eps.register_queue(&consumer, &[beerus_otel::middleware(), middleware::default(logger.clone(), Duration::from_secs(30))]);
 
     let mut app = App::new("orders").logger(logger.clone()).server(http).server(grpc).server(consumer);
     if core == 0 {

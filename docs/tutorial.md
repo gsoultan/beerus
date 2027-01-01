@@ -5,24 +5,24 @@ You need Rust 1.85 or newer on Linux (kinetio runs on io_uring). A database is o
 ## 1. Scaffold
 
 ```console
-$ cargo install --path crates/kakarot-cli     # the `kakarot` command
-$ kakarot new notes-api
+$ cargo install --path crates/beerus-cli     # the `beerus` command
+$ beerus new notes-api
 $ cd notes-api
 $ cargo test
-$ kakarot check
+$ beerus check
 ```
 
-`kakarot new <name> [dir] [--path <beerus checkout>]` writes a crate with one module per layer. `--path` points the dependencies at a local checkout instead of crates.io.
+`beerus new <name> [dir] [--path <beerus checkout>]` writes a crate with one module per layer. `--path` points the dependencies at a local checkout instead of crates.io.
 
 | Module | Layer | What it holds |
 |---|---|---|
 | `domain` | DTOs and validation | the types every layer passes, with `Validate` |
 | `usecase` | business rules and the ports (traits) they need | one type per operation |
-| `service` | the API: a `#[kakarot::service]` trait | routes, gRPC and topics as attributes |
+| `service` | the API: a `#[beerus::service]` trait | routes, gRPC and topics as attributes |
 | `data` | PostgreSQL repositories that implement the ports | SQL with bound parameters |
 | `app` | the wiring, by hand | endpoints, routers, servers, one `App` per core |
 
-`kakarot check` enforces the direction: `domain` uses nothing of the others, `usecase` only `domain`, and so on, and no layer but `data` and `app` touches a database or broker crate.
+`beerus check` enforces the direction: `domain` uses nothing of the others, `usecase` only `domain`, and so on, and no layer but `data` and `app` touches a database or broker crate.
 
 ## 2. Add an operation, test first
 
@@ -56,7 +56,7 @@ fn archive_unknown_note() {
     kinetio::block_on(async {
         let uc = usecase::ArchiveNote { notes: Rc::new(MemNotes::default()) };
         let r = uc.execute(Ctx::background(), domain::ArchiveNote { id: "missing".into() }).await;
-        kakarot::testkit::want_code(&r, Code::NOT_FOUND);
+        beerus::testkit::want_code(&r, Code::NOT_FOUND);
     });
 }
 ```
@@ -103,19 +103,19 @@ srv.stop().await;
 
 ## 5. Store it
 
-Implement `archive` in `src/data.rs` with `kakarot-postgres`. Rows stay inside `data`; the repository returns domain types. Repository tests are the only ones that need a database, and they skip themselves unless `DATABASE_URL` is set.
+Implement `archive` in `src/data.rs` with `beerus-postgres`. Rows stay inside `data`; the repository returns domain types. Repository tests are the only ones that need a database, and they skip themselves unless `DATABASE_URL` is set.
 
 ## 6. Check and run
 
 ```console
 $ cargo test
-$ kakarot proto        # api/note.proto, for gRPC clients in other languages
-$ kakarot check
+$ beerus proto        # api/note.proto, for gRPC clients in other languages
+$ beerus check
 $ DATABASE_URL=postgres://localhost/notes AUTO_MIGRATE=1 cargo run
 $ curl -XPOST localhost:8080/notes -d '{"title":"hi"}'
 ```
 
-`kakarot check` fails when a layer uses something it must not (a usecase using `kakarot::httpx`, for example), when a route is malformed or bound twice, when a topic is handled twice, or when `api/*.proto` is out of date. Run it in CI.
+`beerus check` fails when a layer uses something it must not (a usecase using `beerus::httpx`, for example), when a route is malformed or bound twice, when a topic is handled twice, or when `api/*.proto` is out of date. Run it in CI.
 
 ## Where to go next
 

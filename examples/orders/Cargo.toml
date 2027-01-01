@@ -11,9 +11,9 @@ publish = false
 [dependencies]
 kinetio.workspace = true
 kinetio-http.workspace = true
-kakarot.workspace = true
-kakarot-data.workspace = true
-kakarot-otel.workspace = true
+beerus.workspace = true
+beerus-data.workspace = true
+beerus-otel.workspace = true
 
 [lints]
 workspace = true
